@@ -1,0 +1,6 @@
+{
+  "name": "AstraKey",
+  "description": "AstraKey RGB Mechanical Keyboard with reactive multi-touch cosmic Canvas lighting, Avro Phonetic and Probhat Bangla typing, Spacebar swipe language switching, mechanical switch audio, and AstraKey Studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

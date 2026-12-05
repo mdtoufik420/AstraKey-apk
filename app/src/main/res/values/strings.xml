@@ -1,0 +1,48 @@
+<resources>
+    <string name="app_name">AstraKey</string>
+    <string name="keyboard_service_name">AstraKey RGB Keyboard</string>
+    <string name="subtype_en_us">English (US)</string>
+    <string name="subtype_bn_avro">বাংলা (অভ্র)</string>
+    <string name="subtype_bn_probhat">বাংলা (প্রভাত)</string>
+
+    <string name="studio_title">AstraKey</string>
+    <string name="companion_subtitle">COSMIC HARDWARE IME • EN &amp; বাংলা</string>
+    <string name="brand_logo_desc">AstraKey cosmic mechanical keycap emblem</string>
+    <string name="status_active">IME READY</string>
+    <string name="status_enabled_only">SELECT IME</string>
+    <string name="status_not_enabled">SETUP REQUIRED</string>
+
+    <string name="live_preview_title">CNC CHASSIS • LIVE MATRIX</string>
+    <string name="live_preview_subtitle">Swipe Spacebar to cycle English ↔ অভ্র ↔ প্রভাত</string>
+
+    <string name="setup_wizard_title">SYSTEM ACTIVATION</string>
+    <string name="setup_step_1_title">Enable IME</string>
+    <string name="setup_step_1_desc">OS Settings</string>
+    <string name="setup_step_1_action">Configure</string>
+    <string name="setup_step_1_done">Enabled</string>
+
+    <string name="setup_step_2_title">Select AstraKey</string>
+    <string name="setup_step_2_desc">Input Picker</string>
+    <string name="setup_step_2_action">Activate</string>
+    <string name="setup_step_2_done">Active</string>
+
+    <string name="rgb_engine_title">LIGHTING &amp; KEYSWITCH STUDIO</string>
+    <string name="rgb_theme_label">RGB LIGHTING PROFILE</string>
+    <string name="one_handed_label">ERGONOMIC LAYOUT</string>
+
+    <string name="setting_glow_radius">Glow Radius</string>
+    <string name="setting_animation_speed">Animation Speed</string>
+    <string name="setting_key_height">Key Height</string>
+    <string name="setting_sound_volume">Switch Acoustics</string>
+    <string name="setting_vibration_strength">Haptic Feedback</string>
+
+    <string name="setting_number_row">Number Row</string>
+    <string name="setting_number_row_desc">Pin 1–0 numeric bar</string>
+    <string name="setting_auto_caps">Auto-Caps</string>
+    <string name="setting_auto_caps_desc">Sentence shift</string>
+    <string name="setting_double_space_period">Double-Space .</string>
+    <string name="setting_double_space_period_desc">Insert . or দাড়ি</string>
+    <string name="setting_key_popup">Key Preview</string>
+    <string name="setting_key_popup_desc">Popup &amp; alt chars</string>
+    <string name="setting_reset_defaults">Reset to Factory Defaults</string>
+</resources>

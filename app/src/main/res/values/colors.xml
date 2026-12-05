@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#FF13161F</color>
+    <color name="astra_obsidian">#FF080A0E</color>
+    <color name="astra_surface">#FF10131B</color>
+    <color name="astra_orange">#FFFF7A00</color>
+    <color name="astra_amber">#FFFFA94D</color>
+    <color name="astra_white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
