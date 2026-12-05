@@ -18,6 +18,7 @@ import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardLanguageMode
 import com.example.prefs.KeyboardPrefs
 import com.example.prefs.KeyboardSettings
+import com.example.prefs.MechanicalSwitchProfile
 import com.example.prefs.OneHandedMode
 import com.example.updater.GitHubReleaseUpdater
 import com.example.updater.ReleaseInfo
@@ -349,12 +350,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings { it.copy(keyHeightScale = scale.coerceIn(0.85f, 1.25f)) }
     }
 
+    fun setSwitchProfile(profile: MechanicalSwitchProfile) {
+        updateSettings { it.copy(switchProfile = profile) }
+    }
+
+    fun setSoundEnabled(enabled: Boolean) {
+        updateSettings { it.copy(soundEnabled = enabled) }
+    }
+
     fun setSoundVolume(volume: Float) {
         updateSettings { it.copy(soundVolume = volume.coerceIn(0f, 1f)) }
     }
 
     fun setVibrationStrength(strength: Float) {
         updateSettings { it.copy(vibrationStrength = strength.coerceIn(0f, 1f)) }
+    }
+
+    fun setRgbRippleEnabled(enabled: Boolean) {
+        updateSettings { it.copy(rgbRippleEnabled = enabled) }
+    }
+
+    fun setWpmReactivityEnabled(enabled: Boolean) {
+        updateSettings { it.copy(wpmReactivityEnabled = enabled) }
+    }
+
+    fun setWpmReactivityScale(scale: Float) {
+        updateSettings { it.copy(wpmReactivityScale = scale.coerceIn(0.5f, 2.0f)) }
     }
 
     fun setShowKeyPopups(enabled: Boolean) {

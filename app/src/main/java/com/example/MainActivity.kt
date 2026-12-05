@@ -2,11 +2,7 @@ package com.example
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.provider.Settings
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -35,13 +31,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -72,6 +66,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.KeySoundKind
 import com.example.audio.MechanicalSoundEngine
+import com.example.haptic.MechanicalHapticEngine
 import com.example.ime.AstraKeyboardView
 import com.example.ime.AstraUtilityPanelView
 import com.example.ime.ClipboardAndEmojiController
@@ -84,6 +79,7 @@ import com.example.prefs.AstraRgbTheme
 import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardLanguageMode
 import com.example.prefs.KeyboardSettings
+import com.example.prefs.MechanicalSwitchProfile
 import com.example.prefs.OneHandedMode
 import com.example.ui.studio.CarbonGlassCard
 import com.example.ui.studio.CncKeyboardChassis
@@ -93,6 +89,7 @@ import com.example.ui.studio.GitHubUpdaterStudioCard
 import com.example.ui.studio.PrecisionStudioSlider
 import com.example.ui.studio.ReleaseUpdateDialog
 import com.example.ui.studio.SetupBentoStepper
+import com.example.ui.studio.SwitchSensoryLabCard
 import com.example.ui.studio.TactileHardwareSwitchTile
 import com.example.ui.studio.TactileSegmentedOneHandedControl
 import com.example.ui.studio.ThemeSwatchBentoGrid
@@ -150,11 +147,16 @@ class MainActivity : ComponentActivity() {
                     onPreviewClipboardPaste = viewModel::onPreviewClipboardPaste,
                     onSelectRgbTheme = viewModel::setRgbTheme,
                     onSelectOneHandedMode = viewModel::setOneHandedMode,
+                    onSelectSwitchProfile = viewModel::setSwitchProfile,
+                    onSoundEnabledChanged = viewModel::setSoundEnabled,
                     onGlowRadiusChanged = viewModel::setGlowRadius,
                     onAnimationSpeedChanged = viewModel::setAnimationSpeed,
                     onKeyHeightChanged = viewModel::setKeyHeightScale,
                     onSoundVolumeChanged = viewModel::setSoundVolume,
                     onVibrationStrengthChanged = viewModel::setVibrationStrength,
+                    onRgbRippleChanged = viewModel::setRgbRippleEnabled,
+                    onWpmReactivityChanged = viewModel::setWpmReactivityEnabled,
+                    onWpmReactivityScaleChanged = viewModel::setWpmReactivityScale,
                     onShowPopupsChanged = viewModel::setShowKeyPopups,
                     onShowNumberRowChanged = viewModel::setShowNumberRow,
                     onAutoCapitalizeChanged = viewModel::setAutoCapitalize,
@@ -225,11 +227,16 @@ private fun AstraKeyStudioScreen(
     onPreviewClipboardPaste: (String) -> Unit,
     onSelectRgbTheme: (AstraRgbTheme) -> Unit,
     onSelectOneHandedMode: (OneHandedMode) -> Unit,
+    onSelectSwitchProfile: (MechanicalSwitchProfile) -> Unit,
+    onSoundEnabledChanged: (Boolean) -> Unit,
     onGlowRadiusChanged: (Float) -> Unit,
     onAnimationSpeedChanged: (Float) -> Unit,
     onKeyHeightChanged: (Float) -> Unit,
     onSoundVolumeChanged: (Float) -> Unit,
     onVibrationStrengthChanged: (Float) -> Unit,
+    onRgbRippleChanged: (Boolean) -> Unit,
+    onWpmReactivityChanged: (Boolean) -> Unit,
+    onWpmReactivityScaleChanged: (Float) -> Unit,
     onShowPopupsChanged: (Boolean) -> Unit,
     onShowNumberRowChanged: (Boolean) -> Unit,
     onAutoCapitalizeChanged: (Boolean) -> Unit,
@@ -239,6 +246,13 @@ private fun AstraKeyStudioScreen(
     onOpenUpdateDialog: () -> Unit,
 ) {
     val p = LocalStudioPalette.current
+    val context = LocalContext.current
+    val soundEngine = remember { MechanicalSoundEngine(context) }
+    val hapticEngine = remember { MechanicalHapticEngine(context) }
+
+    DisposableEffect(Unit) {
+        onDispose { soundEngine.release() }
+    }
 
     Scaffold(
         modifier = Modifier
@@ -326,6 +340,8 @@ private fun AstraKeyStudioScreen(
                     suggestions = uiState.suggestions,
                     activeUtilityPanel = uiState.activeUtilityPanel,
                     utilityController = utilityController,
+                    soundEngine = soundEngine,
+                    hapticEngine = hapticEngine,
                     onCharacter = onPreviewCharacter,
                     onSpace = onPreviewSpace,
                     onBackspace = onPreviewBackspace,
@@ -346,11 +362,33 @@ private fun AstraKeyStudioScreen(
                     updateState = uiState.updateState,
                     onSelectRgbTheme = onSelectRgbTheme,
                     onSelectOneHandedMode = onSelectOneHandedMode,
+                    onSelectSwitchProfile = onSelectSwitchProfile,
+                    onSoundEnabledChanged = onSoundEnabledChanged,
                     onGlowRadiusChanged = onGlowRadiusChanged,
                     onAnimationSpeedChanged = onAnimationSpeedChanged,
                     onKeyHeightChanged = onKeyHeightChanged,
                     onSoundVolumeChanged = onSoundVolumeChanged,
                     onVibrationStrengthChanged = onVibrationStrengthChanged,
+                    onRgbRippleChanged = onRgbRippleChanged,
+                    onWpmReactivityChanged = onWpmReactivityChanged,
+                    onWpmReactivityScaleChanged = onWpmReactivityScaleChanged,
+                    onTestSwitch = { profile, kind ->
+                        val isStab = kind == KeySoundKind.SPACE ||
+                            kind == KeySoundKind.ENTER ||
+                            kind == KeySoundKind.BACKSPACE
+                        soundEngine.playKeyClick(
+                            profile = profile,
+                            kind = kind,
+                            volume = uiState.settings.soundVolume,
+                            enabled = uiState.settings.soundEnabled,
+                        )
+                        hapticEngine.triggerKeyHaptic(
+                            profile = profile,
+                            intensity = uiState.settings.vibrationStrength,
+                            isRepeat = false,
+                            isStabilizer = isStab,
+                        )
+                    },
                     onShowPopupsChanged = onShowPopupsChanged,
                     onShowNumberRowChanged = onShowNumberRowChanged,
                     onAutoCapitalizeChanged = onAutoCapitalizeChanged,
@@ -372,6 +410,8 @@ private fun InteractiveKeyboardChassisSection(
     suggestions: List<String>,
     activeUtilityPanel: UtilityPanelMode,
     utilityController: ClipboardAndEmojiController,
+    soundEngine: MechanicalSoundEngine,
+    hapticEngine: MechanicalHapticEngine,
     onCharacter: (String, KeyboardLanguageMode) -> Unit,
     onSpace: () -> Unit,
     onBackspace: () -> Unit,
@@ -387,20 +427,6 @@ private fun InteractiveKeyboardChassisSection(
     onSwitchToNextSystemIme: () -> Unit,
 ) {
     val p = LocalStudioPalette.current
-    val context = LocalContext.current
-    val soundEngine = remember { MechanicalSoundEngine(context) }
-    val vibrator = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { soundEngine.release() }
-    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -509,22 +535,26 @@ private fun InteractiveKeyboardChassisSection(
                         override fun onKeyFeedback(key: KeySpec, isRepeat: Boolean) {
                             val soundKind = when (key.type) {
                                 KeyType.SPACE -> KeySoundKind.SPACE
-                                KeyType.SHIFT, KeyType.BACKSPACE, KeyType.SYMBOLS_SWITCH, KeyType.ENTER ->
-                                    KeySoundKind.MODIFIER
+                                KeyType.ENTER -> KeySoundKind.ENTER
+                                KeyType.BACKSPACE -> KeySoundKind.BACKSPACE
+                                KeyType.SHIFT, KeyType.SYMBOLS_SWITCH, KeyType.EMOJI -> KeySoundKind.MODIFIER
                                 else -> KeySoundKind.ALPHA
                             }
-                            soundEngine.playKeyClick(soundKind, settings.soundVolume * (if (isRepeat) 0.55f else 1f))
-                            val strength = settings.vibrationStrength
-                            if (strength > 0.02f && vibrator?.hasVibrator() == true) {
-                                val duration = (10L + (12f * strength)).toLong()
-                                val amp = (220f * strength).toInt().coerceIn(1, 255)
-                                val effect = if (vibrator.hasAmplitudeControl()) {
-                                    VibrationEffect.createOneShot(duration, amp)
-                                } else {
-                                    VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE)
-                                }
-                                vibrator.vibrate(effect)
-                            }
+                            val isStabilizer = soundKind == KeySoundKind.SPACE ||
+                                soundKind == KeySoundKind.ENTER ||
+                                soundKind == KeySoundKind.BACKSPACE
+                            soundEngine.playKeyClick(
+                                profile = settings.switchProfile,
+                                kind = soundKind,
+                                volume = settings.soundVolume * (if (isRepeat) 0.55f else 1f),
+                                enabled = settings.soundEnabled,
+                            )
+                            hapticEngine.triggerKeyHaptic(
+                                profile = settings.switchProfile,
+                                intensity = settings.vibrationStrength,
+                                isRepeat = isRepeat,
+                                isStabilizer = isStabilizer,
+                            )
                         }
                     }
 
@@ -534,11 +564,33 @@ private fun InteractiveKeyboardChassisSection(
                         override fun onCloseEmojiPanel() = onCloseUtilityPanel()
                         override fun onEmojiBackspace(isRepeat: Boolean) {
                             onBackspace()
-                            soundEngine.playKeyClick(KeySoundKind.MODIFIER, settings.soundVolume * (if (isRepeat) 0.55f else 0.9f))
+                            soundEngine.playKeyClick(
+                                profile = settings.switchProfile,
+                                kind = KeySoundKind.BACKSPACE,
+                                volume = settings.soundVolume * (if (isRepeat) 0.55f else 0.95f),
+                                enabled = settings.soundEnabled,
+                            )
+                            hapticEngine.triggerKeyHaptic(
+                                profile = settings.switchProfile,
+                                intensity = settings.vibrationStrength,
+                                isRepeat = isRepeat,
+                                isStabilizer = true,
+                            )
                         }
 
                         override fun onEmojiFeedbackTick() {
-                            soundEngine.playKeyClick(KeySoundKind.MODIFIER, settings.soundVolume * 0.7f)
+                            soundEngine.playKeyClick(
+                                profile = settings.switchProfile,
+                                kind = KeySoundKind.MODIFIER,
+                                volume = settings.soundVolume * 0.7f,
+                                enabled = settings.soundEnabled,
+                            )
+                            hapticEngine.triggerKeyHaptic(
+                                profile = settings.switchProfile,
+                                intensity = settings.vibrationStrength,
+                                isRepeat = true,
+                                isStabilizer = false,
+                            )
                         }
                     }
 
@@ -562,7 +614,18 @@ private fun InteractiveKeyboardChassisSection(
                         }
 
                         override fun onFeedbackTick() {
-                            soundEngine.playKeyClick(KeySoundKind.MODIFIER, settings.soundVolume * 0.7f)
+                            soundEngine.playKeyClick(
+                                profile = settings.switchProfile,
+                                kind = KeySoundKind.MODIFIER,
+                                volume = settings.soundVolume * 0.7f,
+                                enabled = settings.soundEnabled,
+                            )
+                            hapticEngine.triggerKeyHaptic(
+                                profile = settings.switchProfile,
+                                intensity = settings.vibrationStrength,
+                                isRepeat = true,
+                                isStabilizer = false,
+                            )
                         }
                     }
                 },
@@ -577,11 +640,17 @@ private fun BentoStudioControlsSection(
     updateState: UpdateUiState,
     onSelectRgbTheme: (AstraRgbTheme) -> Unit,
     onSelectOneHandedMode: (OneHandedMode) -> Unit,
+    onSelectSwitchProfile: (MechanicalSwitchProfile) -> Unit,
+    onSoundEnabledChanged: (Boolean) -> Unit,
     onGlowRadiusChanged: (Float) -> Unit,
     onAnimationSpeedChanged: (Float) -> Unit,
     onKeyHeightChanged: (Float) -> Unit,
     onSoundVolumeChanged: (Float) -> Unit,
     onVibrationStrengthChanged: (Float) -> Unit,
+    onRgbRippleChanged: (Boolean) -> Unit,
+    onWpmReactivityChanged: (Boolean) -> Unit,
+    onWpmReactivityScaleChanged: (Float) -> Unit,
+    onTestSwitch: (MechanicalSwitchProfile, KeySoundKind) -> Unit,
     onShowPopupsChanged: (Boolean) -> Unit,
     onShowNumberRowChanged: (Boolean) -> Unit,
     onAutoCapitalizeChanged: (Boolean) -> Unit,
@@ -640,7 +709,20 @@ private fun BentoStudioControlsSection(
             }
         }
 
-        // Bento Grid Row 2: 2x2 Tactile Hardware Switch Tiles
+        // Bento Card 2: Switch & Sensory Lab (Acoustic Profiles, Test Pad, Haptics, RGB Ripple & WPM)
+        SwitchSensoryLabCard(
+            settings = settings,
+            onSelectSwitchProfile = onSelectSwitchProfile,
+            onSoundEnabledChanged = onSoundEnabledChanged,
+            onSoundVolumeChanged = onSoundVolumeChanged,
+            onVibrationStrengthChanged = onVibrationStrengthChanged,
+            onRgbRippleChanged = onRgbRippleChanged,
+            onWpmReactivityChanged = onWpmReactivityChanged,
+            onWpmReactivityScaleChanged = onWpmReactivityScaleChanged,
+            onTestSwitch = onTestSwitch,
+        )
+
+        // Bento Grid Row 3: 2x2 Tactile Hardware Switch Tiles
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -686,7 +768,7 @@ private fun BentoStudioControlsSection(
             }
         }
 
-        // Bento Card 3: Precision Hardware Sliders
+        // Bento Card 4: Precision Hardware Lighting & Chassis Sliders
         CarbonGlassCard {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -720,31 +802,6 @@ private fun BentoStudioControlsSection(
                     valueRange = 0.85f..1.25f,
                     testTag = "slider_key_height",
                     onValueChange = onKeyHeightChanged,
-                )
-
-                HorizontalDivider(
-                    thickness = if (p.isEInk) 1.5.dp else 1.dp,
-                    color = p.borderPrimary,
-                )
-
-                PrecisionStudioSlider(
-                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                    label = stringResource(R.string.setting_sound_volume),
-                    valueText = "${(settings.soundVolume * 100).roundToInt()}%",
-                    value = settings.soundVolume,
-                    valueRange = 0f..1f,
-                    testTag = "slider_sound_volume",
-                    onValueChange = onSoundVolumeChanged,
-                )
-
-                PrecisionStudioSlider(
-                    icon = Icons.Rounded.Vibration,
-                    label = stringResource(R.string.setting_vibration_strength),
-                    valueText = "${(settings.vibrationStrength * 100).roundToInt()}%",
-                    value = settings.vibrationStrength,
-                    valueRange = 0f..1f,
-                    testTag = "slider_vibration_strength",
-                    onValueChange = onVibrationStrengthChanged,
                 )
             }
         }

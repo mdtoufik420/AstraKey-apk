@@ -6,9 +6,6 @@ import android.content.SharedPreferences
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.text.InputType
 import android.text.TextUtils
 import android.view.KeyEvent
@@ -20,6 +17,7 @@ import android.widget.FrameLayout
 import com.example.MainActivity
 import com.example.audio.KeySoundKind
 import com.example.audio.MechanicalSoundEngine
+import com.example.haptic.MechanicalHapticEngine
 import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardLanguageMode
 import com.example.prefs.KeyboardPrefs
@@ -44,9 +42,9 @@ class AstraKeyService :
     private var activeUtilityPanel: UtilityPanelMode = UtilityPanelMode.NONE
 
     private lateinit var soundEngine: MechanicalSoundEngine
+    private lateinit var hapticEngine: MechanicalHapticEngine
     private lateinit var utilityController: ClipboardAndEmojiController
     private val avroEngine = AvroPhoneticEngine()
-    private var vibrator: Vibrator? = null
     private var settings: KeyboardSettings = KeyboardSettings()
 
     private val englishWordBuffer = StringBuilder()
@@ -64,6 +62,7 @@ class AstraKeyService :
         super.onCreate()
         settings = KeyboardPrefs.load(this)
         soundEngine = MechanicalSoundEngine(this)
+        hapticEngine = MechanicalHapticEngine(this)
         utilityController = ClipboardAndEmojiController(this).apply {
             onHistoryChanged = {
                 utilityPanelView?.post { utilityPanelView?.refreshContent() }
@@ -71,7 +70,6 @@ class AstraKeyService :
             }
             startClipboardMonitoring()
         }
-        vibrator = resolveVibrator()
         KeyboardPrefs.prefs(this).registerOnSharedPreferenceChangeListener(prefListener)
     }
 
@@ -380,8 +378,18 @@ class AstraKeyService :
 
     override fun onEmojiBackspace(isRepeat: Boolean) {
         onBackspace(isRepeat = isRepeat, mode = settings.languageMode)
-        soundEngine.playKeyClick(KeySoundKind.MODIFIER, settings.soundVolume * (if (isRepeat) 0.58f else 0.9f))
-        triggerHaptic(isRepeat = isRepeat, isHeavy = false)
+        soundEngine.playKeyClick(
+            profile = settings.switchProfile,
+            kind = KeySoundKind.BACKSPACE,
+            volume = settings.soundVolume * (if (isRepeat) 0.58f else 0.9f),
+            enabled = settings.soundEnabled,
+        )
+        hapticEngine.triggerKeyHaptic(
+            profile = settings.switchProfile,
+            intensity = settings.vibrationStrength,
+            isRepeat = isRepeat,
+            isStabilizer = true,
+        )
     }
 
     override fun onEmojiFeedbackTick() {
@@ -461,21 +469,43 @@ class AstraKeyService :
     override fun onKeyFeedback(key: KeySpec, isRepeat: Boolean) {
         val soundKind = when (key.type) {
             KeyType.SPACE -> KeySoundKind.SPACE
-            KeyType.SHIFT, KeyType.BACKSPACE, KeyType.SYMBOLS_SWITCH, KeyType.ENTER -> KeySoundKind.MODIFIER
+            KeyType.ENTER -> KeySoundKind.ENTER
+            KeyType.BACKSPACE -> KeySoundKind.BACKSPACE
+            KeyType.SHIFT, KeyType.SYMBOLS_SWITCH, KeyType.EMOJI -> KeySoundKind.MODIFIER
             else -> KeySoundKind.ALPHA
         }
+        val isStabilizer = soundKind == KeySoundKind.SPACE ||
+            soundKind == KeySoundKind.ENTER ||
+            soundKind == KeySoundKind.BACKSPACE
         val volumeMultiplier = if (isRepeat) 0.58f else 1f
-        soundEngine.playKeyClick(soundKind, settings.soundVolume * volumeMultiplier)
+        soundEngine.playKeyClick(
+            profile = settings.switchProfile,
+            kind = soundKind,
+            volume = settings.soundVolume * volumeMultiplier,
+            enabled = settings.soundEnabled,
+        )
 
-        triggerHaptic(
+        hapticEngine.triggerKeyHaptic(
+            profile = settings.switchProfile,
+            intensity = settings.vibrationStrength,
             isRepeat = isRepeat,
-            isHeavy = key.type == KeyType.SPACE || key.type == KeyType.ENTER,
+            isStabilizer = isStabilizer,
         )
     }
 
     override fun onFeedbackTick() {
-        soundEngine.playKeyClick(KeySoundKind.MODIFIER, settings.soundVolume * 0.7f)
-        triggerHaptic(isRepeat = true, isHeavy = false)
+        soundEngine.playKeyClick(
+            profile = settings.switchProfile,
+            kind = KeySoundKind.MODIFIER,
+            volume = settings.soundVolume * 0.7f,
+            enabled = settings.soundEnabled,
+        )
+        hapticEngine.triggerKeyHaptic(
+            profile = settings.switchProfile,
+            intensity = settings.vibrationStrength,
+            isRepeat = true,
+            isStabilizer = false,
+        )
     }
 
     override fun onDestroy() {
@@ -535,38 +565,6 @@ class AstraKeyService :
 
     private fun isAvroPhoneticChar(ch: Char): Boolean {
         return ch in 'a'..'z' || ch in 'A'..'Z' || ch == '^' || ch == ':' || ch == '`'
-    }
-
-    private fun triggerHaptic(isRepeat: Boolean, isHeavy: Boolean) {
-        val strength = settings.vibrationStrength
-        if (strength <= 0.02f) return
-        val vib = vibrator ?: return
-        if (!vib.hasVibrator()) return
-
-        val baseMs = when {
-            isRepeat -> 7L
-            isHeavy -> 15L
-            else -> 11L
-        }
-        val durationMs = (baseMs + (14f * strength)).toLong().coerceIn(5L, 35L)
-        val amplitude = if (isRepeat) (110f * strength).toInt().coerceIn(1, 255) else (235f * strength).toInt().coerceIn(1, 255)
-
-        val effect = if (vib.hasAmplitudeControl()) {
-            VibrationEffect.createOneShot(durationMs, amplitude)
-        } else {
-            VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE)
-        }
-        vib.vibrate(effect)
-    }
-
-    private fun resolveVibrator(): Vibrator? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val mgr = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            mgr?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        }
     }
 
     private fun resolveEnterLabel(info: EditorInfo?): String {

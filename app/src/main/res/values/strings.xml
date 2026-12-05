@@ -61,4 +61,17 @@
     <string name="updater_later_btn">Later</string>
     <string name="updater_grant_install_btn">Allow App Installs</string>
     <string name="updater_install_downloaded_btn">Install Downloaded APK</string>
+
+    <string name="sensory_lab_title">SWITCH &amp; SENSORY LAB</string>
+    <string name="sensory_switch_profile_label">MECHANICAL SWITCH PROFILE</string>
+    <string name="sensory_test_pad_label">Tap to Test Switch</string>
+    <string name="sensory_test_pad_hint">Live sound &amp; haptic preview</string>
+    <string name="sensory_sound_toggle">Switch Audio</string>
+    <string name="sensory_sound_volume">Sound Volume</string>
+    <string name="sensory_haptic_intensity">Haptic Intensity</string>
+    <string name="sensory_rgb_ripple">Key-Press Ripple</string>
+    <string name="sensory_rgb_ripple_desc">Radial wave per key</string>
+    <string name="sensory_wpm_reactivity">WPM Speed Sync</string>
+    <string name="sensory_wpm_reactivity_desc">Scale RGB with typing</string>
+    <string name="sensory_wpm_scale">RGB Ripple / WPM Reactivity</string>
 </resources>

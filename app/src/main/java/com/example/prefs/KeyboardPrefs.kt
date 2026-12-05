@@ -120,16 +120,73 @@ enum class DisplayMode(val id: String, val label: String) {
     }
 }
 
+enum class MechanicalSwitchProfile(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val feelLabel: String,
+    val stemColorHex: Long,
+    val hapticDurationMs: Long,
+    val hapticAmplitude: Int,
+) {
+    MX_BLUE(
+        id = "mx_blue",
+        label = "Cherry MX Blue",
+        shortLabel = "MX Blue",
+        feelLabel = "Clicky • 50g",
+        stemColorHex = 0xFF38BDF8,
+        hapticDurationMs = 10L,
+        hapticAmplitude = 230,
+    ),
+    MX_BROWN(
+        id = "mx_brown",
+        label = "Cherry MX Brown",
+        shortLabel = "MX Brown",
+        feelLabel = "Tactile • 45g",
+        stemColorHex = 0xFFB45309,
+        hapticDurationMs = 14L,
+        hapticAmplitude = 175,
+    ),
+    MX_RED(
+        id = "mx_red",
+        label = "Cherry MX Red",
+        shortLabel = "MX Red",
+        feelLabel = "Linear • 45g",
+        stemColorHex = 0xFFEF4444,
+        hapticDurationMs = 8L,
+        hapticAmplitude = 95,
+    ),
+    TYPEWRITER(
+        id = "typewriter",
+        label = "Vintage Typewriter",
+        shortLabel = "Typewriter",
+        feelLabel = "Striker • 65g",
+        stemColorHex = 0xFFF59E0B,
+        hapticDurationMs = 18L,
+        hapticAmplitude = 255,
+    );
+
+    companion object {
+        fun fromId(id: String?): MechanicalSwitchProfile =
+            entries.firstOrNull { it.id == id } ?: MX_BROWN
+    }
+}
+
 data class KeyboardSettings(
     val displayMode: DisplayMode = DisplayMode.COSMIC_RGB,
     val rgbTheme: AstraRgbTheme = AstraRgbTheme.COSMIC_NEBULA,
     val languageMode: KeyboardLanguageMode = KeyboardLanguageMode.ENGLISH_QWERTY,
     val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
+    val switchProfile: MechanicalSwitchProfile = MechanicalSwitchProfile.MX_BROWN,
+    val soundEnabled: Boolean = true,
     val glowRadiusScale: Float = 1.25f,
     val animationSpeedScale: Float = 1.0f,
     val keyHeightScale: Float = 1.0f,
     val soundVolume: Float = 0.75f,
     val vibrationStrength: Float = 0.65f,
+    val rgbRippleEnabled: Boolean = true,
+    val wpmReactivityEnabled: Boolean = true,
+    val wpmReactivityScale: Float = 1.0f,
     val showKeyPopups: Boolean = true,
     val showNumberRow: Boolean = true,
     val autoCapitalize: Boolean = true,
@@ -143,11 +200,16 @@ object KeyboardPrefs {
     const val KEY_RGB_THEME = "rgb_theme"
     const val KEY_LANGUAGE_MODE = "language_mode"
     const val KEY_ONE_HANDED = "one_handed_mode"
+    const val KEY_SWITCH_PROFILE = "switch_profile"
+    const val KEY_SOUND_ENABLED = "sound_enabled"
     const val KEY_GLOW_RADIUS = "glow_radius"
     const val KEY_ANIMATION_SPEED = "animation_speed"
     const val KEY_KEY_HEIGHT = "key_height"
     const val KEY_SOUND_VOLUME = "sound_volume"
     const val KEY_VIBRATION_STRENGTH = "vibration_strength"
+    const val KEY_RGB_RIPPLE_ENABLED = "rgb_ripple_enabled"
+    const val KEY_WPM_REACTIVITY_ENABLED = "wpm_reactivity_enabled"
+    const val KEY_WPM_REACTIVITY_SCALE = "wpm_reactivity_scale"
     const val KEY_SHOW_POPUPS = "show_key_popups"
     const val KEY_SHOW_NUMBER_ROW = "show_number_row"
     const val KEY_AUTO_CAPITALIZE = "auto_capitalize"
@@ -165,11 +227,18 @@ object KeyboardPrefs {
                 sp.getString(KEY_LANGUAGE_MODE, KeyboardLanguageMode.ENGLISH_QWERTY.id)
             ),
             oneHandedMode = OneHandedMode.fromId(sp.getString(KEY_ONE_HANDED, OneHandedMode.OFF.id)),
+            switchProfile = MechanicalSwitchProfile.fromId(
+                sp.getString(KEY_SWITCH_PROFILE, MechanicalSwitchProfile.MX_BROWN.id)
+            ),
+            soundEnabled = sp.getBoolean(KEY_SOUND_ENABLED, true),
             glowRadiusScale = sp.getFloat(KEY_GLOW_RADIUS, 1.25f).coerceIn(0.6f, 2.0f),
             animationSpeedScale = sp.getFloat(KEY_ANIMATION_SPEED, 1.0f).coerceIn(0.5f, 2.5f),
             keyHeightScale = sp.getFloat(KEY_KEY_HEIGHT, 1.0f).coerceIn(0.85f, 1.25f),
             soundVolume = sp.getFloat(KEY_SOUND_VOLUME, 0.75f).coerceIn(0f, 1f),
             vibrationStrength = sp.getFloat(KEY_VIBRATION_STRENGTH, 0.65f).coerceIn(0f, 1f),
+            rgbRippleEnabled = sp.getBoolean(KEY_RGB_RIPPLE_ENABLED, true),
+            wpmReactivityEnabled = sp.getBoolean(KEY_WPM_REACTIVITY_ENABLED, true),
+            wpmReactivityScale = sp.getFloat(KEY_WPM_REACTIVITY_SCALE, 1.0f).coerceIn(0.5f, 2.0f),
             showKeyPopups = sp.getBoolean(KEY_SHOW_POPUPS, true),
             showNumberRow = sp.getBoolean(KEY_SHOW_NUMBER_ROW, true),
             autoCapitalize = sp.getBoolean(KEY_AUTO_CAPITALIZE, true),
@@ -183,11 +252,16 @@ object KeyboardPrefs {
             .putString(KEY_RGB_THEME, settings.rgbTheme.id)
             .putString(KEY_LANGUAGE_MODE, settings.languageMode.id)
             .putString(KEY_ONE_HANDED, settings.oneHandedMode.id)
+            .putString(KEY_SWITCH_PROFILE, settings.switchProfile.id)
+            .putBoolean(KEY_SOUND_ENABLED, settings.soundEnabled)
             .putFloat(KEY_GLOW_RADIUS, settings.glowRadiusScale.coerceIn(0.6f, 2.0f))
             .putFloat(KEY_ANIMATION_SPEED, settings.animationSpeedScale.coerceIn(0.5f, 2.5f))
             .putFloat(KEY_KEY_HEIGHT, settings.keyHeightScale.coerceIn(0.85f, 1.25f))
             .putFloat(KEY_SOUND_VOLUME, settings.soundVolume.coerceIn(0f, 1f))
             .putFloat(KEY_VIBRATION_STRENGTH, settings.vibrationStrength.coerceIn(0f, 1f))
+            .putBoolean(KEY_RGB_RIPPLE_ENABLED, settings.rgbRippleEnabled)
+            .putBoolean(KEY_WPM_REACTIVITY_ENABLED, settings.wpmReactivityEnabled)
+            .putFloat(KEY_WPM_REACTIVITY_SCALE, settings.wpmReactivityScale.coerceIn(0.5f, 2.0f))
             .putBoolean(KEY_SHOW_POPUPS, settings.showKeyPopups)
             .putBoolean(KEY_SHOW_NUMBER_ROW, settings.showNumberRow)
             .putBoolean(KEY_AUTO_CAPITALIZE, settings.autoCapitalize)

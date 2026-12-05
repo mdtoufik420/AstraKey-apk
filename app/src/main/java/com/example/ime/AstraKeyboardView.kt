@@ -78,6 +78,8 @@ class AstraKeyboardView @JvmOverloads constructor(
         val id: Long,
         val centerX: Float,
         val centerY: Float,
+        val startTimeMs: Long,
+        val hue: Float,
         val primaryColor: Int,
         val secondaryColor: Int,
         val tertiaryColor: Int,
@@ -85,6 +87,11 @@ class AstraKeyboardView @JvmOverloads constructor(
         @Volatile var progress: Float = 0f,
         @Volatile var alpha: Float = 1f,
         var animator: ValueAnimator? = null,
+    )
+
+    private data class EInkFlash(
+        val keyId: String,
+        val startTimeMs: Long,
     )
 
     private data class StripAction(
@@ -135,7 +142,9 @@ class AstraKeyboardView @JvmOverloads constructor(
     private val activePointers = SparseArray<PointerState>()
     private val pressedKeyIds = mutableSetOf<String>()
     private val activeRipples = CopyOnWriteArrayList<RgbRipple>()
+    private val eInkFlashes = CopyOnWriteArrayList<EInkFlash>()
     private val rippleIdGen = AtomicLong(0L)
+    private val wpmTracker = WpmTracker()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -158,6 +167,7 @@ class AstraKeyboardView @JvmOverloads constructor(
     // Ambient animation & horizontal sweep wave state
     @Volatile
     private var ambientPhase: Float = 0f
+    private var lastAmbientFrameMs: Long = 0L
     private var ambientAnimator: ValueAnimator? = null
 
     @Volatile
@@ -229,6 +239,9 @@ class AstraKeyboardView @JvmOverloads constructor(
     private val eInkOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.5f * density
+        color = EINK_INK
+    }
+    private val eInkStipplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = EINK_INK
     }
     private val keyInnerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -330,6 +343,8 @@ class AstraKeyboardView @JvmOverloads constructor(
             if (prevDisplay != settings.displayMode && isEInk) {
                 activeRipples.forEach { it.animator?.cancel() }
                 activeRipples.clear()
+            } else if (prevDisplay != settings.displayMode && !isEInk) {
+                eInkFlashes.clear()
             }
             if (prevHeight != settings.keyHeightScale || prevNumRow != settings.showNumberRow) {
                 requestLayout()
@@ -342,6 +357,16 @@ class AstraKeyboardView @JvmOverloads constructor(
             }
             syncAmbientAnimator()
             invalidate()
+        }
+    }
+
+    private val wpmDecayRunnable = object : Runnable {
+        override fun run() {
+            val wpm = wpmTracker.currentWpm(SystemClock.uptimeMillis())
+            invalidate()
+            if (wpm > 0) {
+                mainHandler.postDelayed(this, 360L)
+            }
         }
     }
 
@@ -576,25 +601,34 @@ class AstraKeyboardView @JvmOverloads constructor(
         if (isEInk || settings.rgbTheme.isStatic) {
             ambientAnimator?.cancel()
             ambientAnimator = null
+            lastAmbientFrameMs = 0L
             return
         }
 
-        val targetDuration = (4400L / settings.animationSpeedScale).toLong().coerceIn(900L, 12000L)
         val existing = ambientAnimator
         if (existing != null && existing.isRunning) {
-            if (abs(existing.duration - targetDuration) > 80L) {
-                existing.duration = targetDuration
-            }
             return
         }
 
+        lastAmbientFrameMs = SystemClock.uptimeMillis()
         ambientAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = targetDuration
+            duration = 4400L
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.RESTART
             interpolator = LinearInterpolator()
-            addUpdateListener { anim ->
-                ambientPhase = anim.animatedValue as Float
+            addUpdateListener {
+                val nowMs = SystemClock.uptimeMillis()
+                val prevMs = if (lastAmbientFrameMs == 0L) nowMs else lastAmbientFrameMs
+                val dtSec = ((nowMs - prevMs).coerceIn(0L, 64L)) / 1000f
+                lastAmbientFrameMs = nowMs
+
+                val wpmMul = wpmTracker.speedMultiplier(
+                    nowMs = nowMs,
+                    enabled = settings.wpmReactivityEnabled,
+                    reactivityScale = settings.wpmReactivityScale,
+                )
+                val cyclesPerSec = (settings.animationSpeedScale * wpmMul) / 4.4f
+                ambientPhase = (ambientPhase + dtSec * cyclesPerSec) % 1f
                 postInvalidateOnAnimation()
             }
             start()
@@ -626,14 +660,24 @@ class AstraKeyboardView @JvmOverloads constructor(
     private fun cancelAllAnimations() {
         ambientAnimator?.cancel()
         ambientAnimator = null
+        lastAmbientFrameMs = 0L
         sweepAnimator?.cancel()
         sweepAnimator = null
         activeRipples.forEach { it.animator?.cancel() }
         activeRipples.clear()
+        eInkFlashes.clear()
+    }
+
+    private fun spawnEInkFlash(keyId: String) {
+        if (!isEInk) return
+        val nowMs = SystemClock.uptimeMillis()
+        eInkFlashes.removeAll { it.keyId == keyId || (nowMs - it.startTimeMs) >= EINK_FLASH_DURATION_MS }
+        eInkFlashes.add(EInkFlash(keyId = keyId, startTimeMs = nowMs))
+        postInvalidateOnAnimation()
     }
 
     private fun spawnRipple(x: Float, y: Float, intensity: Float = 1f) {
-        if (isEInk) return
+        if (isEInk || !settings.rgbRippleEnabled) return
         while (activeRipples.size >= 14) {
             val oldest = activeRipples.firstOrNull() ?: break
             oldest.animator?.cancel()
@@ -646,14 +690,32 @@ class AstraKeyboardView @JvmOverloads constructor(
         val c3 = palette[(colorCycleIndex + 2) % palette.size]
         colorCycleIndex = (colorCycleIndex + 1) % palette.size
 
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(c1, hsl)
+
+        val nowMs = SystemClock.uptimeMillis()
+        val wpmMul = wpmTracker.speedMultiplier(
+            nowMs = nowMs,
+            enabled = settings.wpmReactivityEnabled,
+            reactivityScale = settings.wpmReactivityScale,
+        )
+        val reactivityBoost = if (settings.wpmReactivityEnabled) {
+            1f + (wpmMul - 1f) * 0.25f
+        } else {
+            1f
+        }
         val baseRadius = max(width, height) * 0.46f
-        val maxRadius = baseRadius * settings.glowRadiusScale * intensity
-        val durationMs = (560L / settings.animationSpeedScale).toLong().coerceIn(180L, 1600L)
+        val maxRadius = baseRadius * settings.glowRadiusScale * intensity * reactivityBoost
+        val durationMs = (RIPPLE_FADE_MS / (settings.animationSpeedScale * (0.85f + 0.15f * wpmMul)))
+            .toLong()
+            .coerceIn(200L, 900L)
 
         val ripple = RgbRipple(
             id = rippleIdGen.incrementAndGet(),
             centerX = x,
             centerY = y,
+            startTimeMs = nowMs,
+            hue = hsl[0],
             primaryColor = c1,
             secondaryColor = c2,
             tertiaryColor = c3,
@@ -835,6 +897,8 @@ class AstraKeyboardView @JvmOverloads constructor(
         val top = cy - btnSize * 0.5f
         val bottom = cy + btnSize * 0.5f
 
+        val nowMs = SystemClock.uptimeMillis()
+        val liveWpm = wpmTracker.currentWpm(nowMs)
         val showSuggestions = candidates.isNotEmpty() && !forceShowToolbar
         if (showSuggestions) {
             // Left button toggles back to Utility Toolbar
@@ -860,9 +924,16 @@ class AstraKeyboardView @JvmOverloads constructor(
             stripActions.add(StripAction("emoji", emojiRect) { listener?.onOpenUtilityPanel(UtilityPanelMode.EMOJI) })
             stripActions.add(StripAction("settings", settingsRect) { listener?.onOpenSettings() })
 
+            var maxRight = eInkRect.left - 6f * density
+            if (liveWpm > 0) {
+                val wpmW = 46f * density
+                val wpmRect = RectF(eInkRect.left - 4f * density - wpmW, top, eInkRect.left - 4f * density, bottom)
+                drawWpmBadge(canvas, wpmRect, liveWpm, accent)
+                maxRight = wpmRect.left - 6f * density
+            }
+
             // Candidate / suggestion chips in middle
             var x = toolsRect.right + 8f * density
-            val maxRight = eInkRect.left - 8f * density
             candidates.forEachIndexed { idx, word ->
                 val chipW = (chipTextPaint.measureText(word) + 22f * density).coerceAtLeast(48f * density)
                 if (x + chipW <= maxRight) {
@@ -892,8 +963,8 @@ class AstraKeyboardView @JvmOverloads constructor(
             return
         }
 
-        // Utility Toolbar Mode: Layout pill on left + 7 quick-access utility icons (incl. E-Ink / RGB switch)
-        val pillW = 58f * density
+        // Utility Toolbar Mode: Layout pill + subtle live WPM badge + 7 quick-access utility icons
+        val pillW = 50f * density
         val pillRect = RectF(outerPadX + 2f * density, top, outerPadX + 2f * density + pillW, bottom)
         chipBgPaint.color = if (isEInk) EINK_KEYCAP else 0xFF141824.toInt()
         canvas.drawRoundRect(pillRect, 8f * density, 8f * density, chipBgPaint)
@@ -912,15 +983,20 @@ class AstraKeyboardView @JvmOverloads constructor(
             }
         })
 
+        // Subtle live WPM readout pill
+        val wpmW = 48f * density
+        val wpmRect = RectF(pillRect.right + 4f * density, top, pillRect.right + 4f * density + wpmW, bottom)
+        drawWpmBadge(canvas, wpmRect, liveWpm, accent)
+
         // 7 utility buttons evenly spaced across remaining toolbar width
-        val iconsStartX = pillRect.right + 6f * density
+        val iconsStartX = wpmRect.right + 5f * density
         val iconsEndX = w - outerPadX - 2f * density
         val slotCount = 7
         val slotW = (iconsEndX - iconsStartX) / slotCount
 
         fun slotRect(index: Int): RectF {
             val cx = iconsStartX + slotW * (index + 0.5f)
-            val half = min(btnSize, slotW - 3f * density) * 0.5f
+            val half = min(btnSize, slotW - 2.5f * density) * 0.5f
             return RectF(cx - half, top, cx + half, bottom)
         }
 
@@ -969,6 +1045,30 @@ class AstraKeyboardView @JvmOverloads constructor(
         val rGear = slotRect(6)
         drawToolbarIconButton(canvas, rGear, accent, false) { r -> drawGearIcon(canvas, r, iconTint) }
         stripActions.add(StripAction("settings", rGear) { listener?.onOpenSettings() })
+    }
+
+    private fun drawWpmBadge(canvas: Canvas, rect: RectF, wpm: Int, accent: Int) {
+        val active = wpm > 0
+        if (isEInk) {
+            chipBgPaint.color = if (active) EINK_INK else EINK_KEYCAP
+            canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
+            chipBorderPaint.strokeWidth = 1.3f * density
+            chipBorderPaint.color = EINK_INK
+            canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
+            stripStatusPaint.color = if (active) EINK_KEYCAP else EINK_HINT_INK
+        } else {
+            chipBgPaint.color = if (active) ColorUtils.setAlphaComponent(accent, 24) else 0xFF10131C.toInt()
+            canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
+            chipBorderPaint.strokeWidth = 1f * density
+            chipBorderPaint.color = if (active) ColorUtils.setAlphaComponent(accent, 140) else 0xFF23293D.toInt()
+            canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
+            stripStatusPaint.color = if (active) Color.WHITE else 0xFF7B85A3.toInt()
+        }
+        val prevSize = stripStatusPaint.textSize
+        stripStatusPaint.textSize = 9.5f * density
+        val ty = rect.centerY() - (stripStatusPaint.descent() + stripStatusPaint.ascent()) * 0.5f
+        canvas.drawText("$wpm WPM", rect.centerX(), ty, stripStatusPaint)
+        stripStatusPaint.textSize = prevSize
     }
 
     private fun toggleDisplayMode() {
@@ -1355,9 +1455,21 @@ class AstraKeyboardView @JvmOverloads constructor(
         keyTextPaint.clearShadowLayer()
         spaceBadgePaint.clearShadowLayer()
 
+        val nowMs = SystemClock.uptimeMillis()
+        eInkFlashes.removeAll { (nowMs - it.startTimeMs) >= EINK_FLASH_DURATION_MS }
+        var hasActiveFlash = false
+
         for (kb in keyBoundsList) {
             val key = kb.key
             val isPressed = pressedKeyIds.contains(key.id)
+            val flash = eInkFlashes.lastOrNull { it.keyId == key.id }
+            val flashProgress = if (flash != null) {
+                hasActiveFlash = true
+                ((nowMs - flash.startTimeMs).toFloat() / EINK_FLASH_DURATION_MS).coerceIn(0f, 1f)
+            } else {
+                -1f
+            }
+            val invertSolid = isPressed || (flashProgress in 0f..0.42f)
             val pressOffset = if (isPressed) pressDepthPx else 0f
 
             // Layer 1: Solid sharp mechanical bottom bevel (#27272A) for 3D keycap depth
@@ -1370,7 +1482,7 @@ class AstraKeyboardView @JvmOverloads constructor(
             keySkirtPaint.color = EINK_BEVEL
             canvas.drawRoundRect(tempSkirtRect, keyCornerRadius, keyCornerRadius, keySkirtPaint)
 
-            // Layer 2: Crisp off-white keycap (#F7F5F0) or inverted solid ink-black flash (#18181B) when pressed
+            // Layer 2: Crisp off-white keycap (#F7F5F0) or inverted solid ink-black flash (#18181B)
             tempRect.set(
                 kb.rect.left + 0.5f * density,
                 kb.rect.top + pressOffset,
@@ -1378,11 +1490,31 @@ class AstraKeyboardView @JvmOverloads constructor(
                 kb.rect.bottom - skirtDepthPx + pressOffset,
             )
             keyFacePaint.color = when {
-                isPressed -> EINK_INK
+                invertSolid -> EINK_INK
                 key.isModifier -> EINK_MODIFIER_CAP
                 else -> EINK_KEYCAP
             }
             canvas.drawRoundRect(tempRect, keyCornerRadius, keyCornerRadius, keyFacePaint)
+
+            // E-Ink Paper-Flash 110ms micro-stipple settle transition after initial inversion
+            if (!invertSolid && flashProgress > 0.42f && flashProgress < 1f) {
+                val settleT = ((flashProgress - 0.42f) / 0.58f).coerceIn(0f, 1f)
+                val stippleAlpha = ((1f - settleT) * 96f).toInt().coerceIn(0, 110)
+                eInkStipplePaint.color = ColorUtils.setAlphaComponent(EINK_INK, stippleAlpha)
+                val step = 4.2f * density
+                val dotR = 0.85f * density
+                var sy = tempRect.top + 3f * density
+                var rowIdx = 0
+                while (sy < tempRect.bottom - 3f * density) {
+                    var sx = tempRect.left + 3f * density + (if (rowIdx % 2 == 1) step * 0.5f else 0f)
+                    while (sx < tempRect.right - 3f * density) {
+                        canvas.drawCircle(sx, sy, dotR, eInkStipplePaint)
+                        sx += step
+                    }
+                    sy += step
+                    rowIdx++
+                }
+            }
 
             // Crisp 1.5dp #18181B ink outline
             eInkOutlinePaint.color = EINK_INK
@@ -1391,7 +1523,7 @@ class AstraKeyboardView @JvmOverloads constructor(
             // Mechanical Shift / Space indicators
             if (key.type == KeyType.SHIFT && currentLayer == KeyboardLayer.PRIMARY) {
                 shiftLedPaint.color = when {
-                    isPressed -> EINK_KEYCAP
+                    invertSolid -> EINK_KEYCAP
                     shiftState == ShiftState.CAPS_LOCK -> EINK_AMBER
                     shiftState == ShiftState.SINGLE -> EINK_INK
                     else -> 0xFFA39E93.toInt()
@@ -1410,12 +1542,16 @@ class AstraKeyboardView @JvmOverloads constructor(
                 val ledLeft = tempRect.centerX() - ledW * 0.5f
                 val ledTop = tempRect.bottom - 5.2f * density
                 tempLedRect.set(ledLeft, ledTop, ledLeft + ledW, ledTop + ledH)
-                shiftLedPaint.color = if (isPressed) EINK_KEYCAP else EINK_AMBER
+                shiftLedPaint.color = if (invertSolid) EINK_KEYCAP else EINK_AMBER
                 canvas.drawRoundRect(tempLedRect, ledH, ledH, shiftLedPaint)
             }
 
-            // Layer 3: Sharp E-Ink legend (inverted off-white on solid ink-black when pressed)
-            drawEInkKeyLegend(canvas, key, tempRect, isShifted, isPressed)
+            // Layer 3: Sharp E-Ink legend (inverted off-white on solid ink-black when flashing/pressed)
+            drawEInkKeyLegend(canvas, key, tempRect, isShifted, invertSolid)
+        }
+
+        if (hasActiveFlash) {
+            postInvalidateOnAnimation()
         }
     }
 
@@ -1735,7 +1871,11 @@ class AstraKeyboardView @JvmOverloads constructor(
                                 rebuildPressedKeys()
                                 showKeyPopupIfApplicable(hovered)
                                 if (hovered.key.type != KeyType.BACKSPACE && hovered.key.type != KeyType.SHIFT) {
-                                    spawnRipple(hovered.centerX, hovered.centerY, intensity = 0.72f)
+                                    if (isEInk) {
+                                        spawnEInkFlash(hovered.key.id)
+                                    } else {
+                                        spawnRipple(hovered.centerX, hovered.centerY, intensity = 0.72f)
+                                    }
                                     listener?.onKeyFeedback(hovered.key, isRepeat = true)
                                 }
                                 changed = true
@@ -1832,7 +1972,15 @@ class AstraKeyboardView @JvmOverloads constructor(
     private fun handlePointerKeyDown(ptr: PointerState, keyBounds: KeyBounds) {
         val key = keyBounds.key
         pressedKeyIds.add(key.id)
-        spawnRipple(keyBounds.centerX, keyBounds.centerY, intensity = 1f)
+        wpmTracker.recordKeystroke(SystemClock.uptimeMillis())
+        mainHandler.removeCallbacks(wpmDecayRunnable)
+        mainHandler.postDelayed(wpmDecayRunnable, 360L)
+
+        if (isEInk) {
+            spawnEInkFlash(key.id)
+        } else {
+            spawnRipple(keyBounds.centerX, keyBounds.centerY, intensity = 1f)
+        }
         listener?.onKeyFeedback(key, isRepeat = false)
         showKeyPopupIfApplicable(keyBounds)
 
@@ -2236,6 +2384,8 @@ class AstraKeyboardView @JvmOverloads constructor(
 
     companion object {
         private const val ALT_LONG_PRESS_MS = 350L
+        private const val RIPPLE_FADE_MS = 420L
+        private const val EINK_FLASH_DURATION_MS = 110L
         private const val NEON_CYAN_COLOR = 0xFF00F5D4.toInt()
 
         private const val EINK_CHASSIS = 0xFFDFDBD2.toInt()
