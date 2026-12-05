@@ -2,6 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
+// Cosmic Dark RGB Palette
 val ObsidianBg = Color(0xFF06070A)
 val CarbonSurface = Color(0xFF10131A)
 val CarbonGlass = Color(0xD910131A) // #10131A at 85% opacity
@@ -17,6 +18,19 @@ val MetallicEdgeDim = Color(0x0AFFFFFF)
 val SolarOrange = Color(0xFFFF6B00)
 val SolarAmber = Color(0xFFFF9E00)
 val TitaniumWhite = Color(0xFFF8FAFC)
+
+// E-Ink Paper Day Mode Palette (Kindle / reMarkable tactile e-paper)
+val EInkPaperBg = Color(0xFFEFECE6)
+val EInkStoneSurface = Color(0xFFF7F5F0)
+val EInkChassis = Color(0xFFDFDBD2)
+val EInkRecessed = Color(0xFFE5E1D8)
+val EInkInkBlack = Color(0xFF141413)
+val EInkKeyInk = Color(0xFF18181B)
+val EInkBevel = Color(0xFF27272A)
+val EInkSecondaryInk = Color(0xFF4C4B47)
+val EInkMutedInk = Color(0xFF6B6963)
+val EInkSolarAmber = Color(0xFFD95D00)
+val EInkReadyGreen = Color(0xFF166534)
 
 // Legacy/semantic tokens kept for compatibility
 val AstraOrange = SolarOrange

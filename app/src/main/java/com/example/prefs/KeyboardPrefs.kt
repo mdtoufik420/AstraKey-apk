@@ -108,7 +108,20 @@ enum class OneHandedMode(val id: String, val label: String) {
     }
 }
 
+enum class DisplayMode(val id: String, val label: String) {
+    COSMIC_RGB("cosmic_rgb", "Cosmic Dark RGB"),
+    E_INK_PAPER("e_ink_paper", "E-Ink Paper Day Mode");
+
+    fun toggle(): DisplayMode = if (this == COSMIC_RGB) E_INK_PAPER else COSMIC_RGB
+
+    companion object {
+        fun fromId(id: String?): DisplayMode =
+            entries.firstOrNull { it.id == id } ?: COSMIC_RGB
+    }
+}
+
 data class KeyboardSettings(
+    val displayMode: DisplayMode = DisplayMode.COSMIC_RGB,
     val rgbTheme: AstraRgbTheme = AstraRgbTheme.COSMIC_NEBULA,
     val languageMode: KeyboardLanguageMode = KeyboardLanguageMode.ENGLISH_QWERTY,
     val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
@@ -126,6 +139,7 @@ data class KeyboardSettings(
 object KeyboardPrefs {
     private const val PREFS_NAME = "astra_key_prefs"
 
+    const val KEY_DISPLAY_MODE = "display_mode"
     const val KEY_RGB_THEME = "rgb_theme"
     const val KEY_LANGUAGE_MODE = "language_mode"
     const val KEY_ONE_HANDED = "one_handed_mode"
@@ -145,6 +159,7 @@ object KeyboardPrefs {
     fun load(context: Context): KeyboardSettings {
         val sp = prefs(context)
         return KeyboardSettings(
+            displayMode = DisplayMode.fromId(sp.getString(KEY_DISPLAY_MODE, DisplayMode.COSMIC_RGB.id)),
             rgbTheme = AstraRgbTheme.fromId(sp.getString(KEY_RGB_THEME, AstraRgbTheme.COSMIC_NEBULA.id)),
             languageMode = KeyboardLanguageMode.fromId(
                 sp.getString(KEY_LANGUAGE_MODE, KeyboardLanguageMode.ENGLISH_QWERTY.id)
@@ -164,6 +179,7 @@ object KeyboardPrefs {
 
     fun save(context: Context, settings: KeyboardSettings) {
         prefs(context).edit()
+            .putString(KEY_DISPLAY_MODE, settings.displayMode.id)
             .putString(KEY_RGB_THEME, settings.rgbTheme.id)
             .putString(KEY_LANGUAGE_MODE, settings.languageMode.id)
             .putString(KEY_ONE_HANDED, settings.oneHandedMode.id)
@@ -177,6 +193,10 @@ object KeyboardPrefs {
             .putBoolean(KEY_AUTO_CAPITALIZE, settings.autoCapitalize)
             .putBoolean(KEY_DOUBLE_SPACE_PERIOD, settings.doubleSpacePeriod)
             .apply()
+    }
+
+    fun saveDisplayMode(context: Context, mode: DisplayMode) {
+        prefs(context).edit().putString(KEY_DISPLAY_MODE, mode.id).apply()
     }
 
     fun saveLanguageMode(context: Context, mode: KeyboardLanguageMode) {

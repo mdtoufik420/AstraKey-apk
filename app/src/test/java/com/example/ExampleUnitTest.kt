@@ -7,10 +7,14 @@ import com.example.ime.KeyType
 import com.example.ime.KeyboardLayer
 import com.example.ime.ProbhatLayout
 import com.example.prefs.AstraRgbTheme
+import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardLanguageMode
 import com.example.prefs.KeyboardSettings
 import com.example.prefs.OneHandedMode
+import com.example.updater.GitHubReleaseUpdater
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -109,9 +113,47 @@ class ExampleUnitTest {
         assertEquals(OneHandedMode.LEFT, OneHandedMode.RIGHT.next())
         assertEquals(OneHandedMode.OFF, OneHandedMode.LEFT.next())
 
+        assertEquals(DisplayMode.E_INK_PAPER, DisplayMode.COSMIC_RGB.toggle())
+        assertEquals(DisplayMode.COSMIC_RGB, DisplayMode.E_INK_PAPER.toggle())
+        assertEquals(DisplayMode.E_INK_PAPER, DisplayMode.fromId("e_ink_paper"))
+        assertEquals(DisplayMode.COSMIC_RGB, DisplayMode.fromId("unknown"))
+
         val defaults = KeyboardSettings()
+        assertEquals(DisplayMode.COSMIC_RGB, defaults.displayMode)
         assertTrue(defaults.showNumberRow)
         assertTrue(defaults.autoCapitalize)
         assertTrue(defaults.doubleSpacePeriod)
+    }
+
+    @Test
+    fun gitHubReleaseUpdaterParsesReleaseJsonAndComparesSemver() {
+        assertTrue(GitHubReleaseUpdater.isRemoteVersionNewer("v1.0.3", "1.0.2"))
+        assertTrue(GitHubReleaseUpdater.isRemoteVersionNewer("v1.0.10", "1.0.2"))
+        assertTrue(GitHubReleaseUpdater.isRemoteVersionNewer("v1.1.0", "1.0.9"))
+        assertFalse(GitHubReleaseUpdater.isRemoteVersionNewer("v1.0.2", "1.0.2"))
+        assertFalse(GitHubReleaseUpdater.isRemoteVersionNewer("v1.0.1", "1.0.2"))
+
+        val sampleJson = """
+            {
+              "tag_name": "v1.0.3",
+              "html_url": "https://github.com/mdtoufik420/AstraKey-apk/releases/tag/v1.0.3",
+              "body": "- Added E-Ink Paper Day Mode\n- Performance boost",
+              "assets": [
+                {
+                  "name": "AstraKey-v1.0.3.apk",
+                  "browser_download_url": "https://github.com/mdtoufik420/AstraKey-apk/releases/download/v1.0.3/AstraKey-v1.0.3.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = GitHubReleaseUpdater.parseReleaseJson(sampleJson)
+        assertNotNull(parsed)
+        assertEquals("v1.0.3", parsed?.tagName)
+        assertEquals("1.0.3", parsed?.cleanVersion)
+        assertEquals("AstraKey-v1.0.3.apk", parsed?.apkFileName)
+        assertEquals(
+            "https://github.com/mdtoufik420/AstraKey-apk/releases/download/v1.0.3/AstraKey-v1.0.3.apk",
+            parsed?.apkDownloadUrl,
+        )
     }
 }

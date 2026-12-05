@@ -81,27 +81,28 @@ import com.example.ime.KeySpec
 import com.example.ime.KeyType
 import com.example.ime.UtilityPanelMode
 import com.example.prefs.AstraRgbTheme
+import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardLanguageMode
 import com.example.prefs.KeyboardSettings
 import com.example.prefs.OneHandedMode
 import com.example.ui.studio.CarbonGlassCard
 import com.example.ui.studio.CncKeyboardChassis
 import com.example.ui.studio.CompactHeroHeader
+import com.example.ui.studio.DisplayModeSwitcherCard
+import com.example.ui.studio.GitHubUpdaterStudioCard
 import com.example.ui.studio.PrecisionStudioSlider
+import com.example.ui.studio.ReleaseUpdateDialog
 import com.example.ui.studio.SetupBentoStepper
 import com.example.ui.studio.TactileHardwareSwitchTile
 import com.example.ui.studio.TactileSegmentedOneHandedControl
 import com.example.ui.studio.ThemeSwatchBentoGrid
-import com.example.ui.theme.CarbonBorder
-import com.example.ui.theme.CarbonGlass
+import com.example.ui.theme.EInkInkBlack
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalStudioPalette
 import com.example.ui.theme.NeonKeysTheme
-import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SolarAmber
 import com.example.ui.theme.SolarOrange
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.updater.GitHubReleaseUpdater
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -113,14 +114,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            NeonKeysTheme {
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val isEInkMode = uiState.settings.displayMode == DisplayMode.E_INK_PAPER
+
+            NeonKeysTheme(isEInkMode = isEInkMode) {
                 val lifecycleOwner = LocalLifecycleOwner.current
+                val context = LocalContext.current
 
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             viewModel.refreshImeStatus()
+                            viewModel.retryInstallIfPermitted()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -132,6 +137,7 @@ class MainActivity : ComponentActivity() {
                     utilityController = viewModel.utilityController,
                     onOpenImeSettings = ::openImeSettings,
                     onShowImePicker = ::showInputMethodPicker,
+                    onSelectDisplayMode = viewModel::setDisplayMode,
                     onPreviewCharacter = viewModel::onPreviewCharacter,
                     onPreviewSpace = viewModel::onPreviewSpace,
                     onPreviewBackspace = viewModel::onPreviewBackspace,
@@ -154,7 +160,27 @@ class MainActivity : ComponentActivity() {
                     onAutoCapitalizeChanged = viewModel::setAutoCapitalize,
                     onDoubleSpacePeriodChanged = viewModel::setDoubleSpacePeriod,
                     onResetDefaults = viewModel::resetDefaults,
+                    onCheckForUpdates = { viewModel.checkForUpdates(isManual = true) },
+                    onOpenUpdateDialog = viewModel::openUpdateDialog,
                 )
+
+                val release = uiState.updateState.availableRelease
+                if (uiState.updateState.showUpdateDialog && release != null) {
+                    ReleaseUpdateDialog(
+                        release = release,
+                        updateState = uiState.updateState,
+                        onInAppUpdate = viewModel::startInAppUpdate,
+                        onBrowserDownload = {
+                            GitHubReleaseUpdater.openReleaseInBrowser(context, release.htmlUrl)
+                        },
+                        onGrantInstallPermission = {
+                            context.startActivity(
+                                GitHubReleaseUpdater.createUnknownSourcesSettingsIntent(context)
+                            )
+                        },
+                        onDismiss = viewModel::dismissUpdateDialog,
+                    )
+                }
             }
         }
     }
@@ -163,6 +189,7 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             viewModel.refreshImeStatus()
+            viewModel.retryInstallIfPermitted()
         }
     }
 
@@ -185,6 +212,7 @@ private fun AstraKeyStudioScreen(
     utilityController: ClipboardAndEmojiController,
     onOpenImeSettings: () -> Unit,
     onShowImePicker: () -> Unit,
+    onSelectDisplayMode: (DisplayMode) -> Unit,
     onPreviewCharacter: (String, KeyboardLanguageMode) -> Unit,
     onPreviewSpace: () -> Unit,
     onPreviewBackspace: () -> Unit,
@@ -207,33 +235,63 @@ private fun AstraKeyStudioScreen(
     onAutoCapitalizeChanged: (Boolean) -> Unit,
     onDoubleSpacePeriodChanged: (Boolean) -> Unit,
     onResetDefaults: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
 ) {
+    val p = LocalStudioPalette.current
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBg),
-        containerColor = ObsidianBg,
+            .background(p.background),
+        containerColor = p.background,
         contentWindowInsets = WindowInsets.safeDrawing,
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ObsidianBg)
+                .background(p.background)
                 .drawBehind {
-                    // Subtle radial ambient warm glow behind the top header
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                SolarOrange.copy(alpha = 0.13f),
-                                SolarAmber.copy(alpha = 0.04f),
-                                Color.Transparent,
+                    if (p.isEInk) {
+                        // Subtle tactile e-paper grain & fine stipple texture
+                        val step = 18.dp.toPx()
+                        val dotRadius = 0.75.dp.toPx()
+                        val cols = (size.width / step).toInt() + 1
+                        val rows = (size.height / step).toInt() + 1
+                        for (r in 0..rows) {
+                            for (c in 0..cols) {
+                                val hash = ((r * 73856093) xor (c * 19349663)) and 0xFF
+                                val jx = ((hash and 0x0F) - 7.5f) * (step * 0.05f)
+                                val jy = (((hash shr 4) and 0x0F) - 7.5f) * (step * 0.05f)
+                                val x = c * step + jx
+                                val y = r * step + jy
+                                drawCircle(
+                                    color = if (hash % 3 == 0) {
+                                        EInkInkBlack.copy(alpha = 0.032f)
+                                    } else {
+                                        Color(0xFF9C9688).copy(alpha = 0.055f)
+                                    },
+                                    radius = dotRadius,
+                                    center = Offset(x, y),
+                                )
+                            }
+                        }
+                    } else {
+                        // Subtle radial ambient warm glow behind the top header
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    SolarOrange.copy(alpha = 0.13f),
+                                    SolarAmber.copy(alpha = 0.04f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(size.width * 0.25f, 110.dp.toPx()),
+                                radius = size.width * 0.72f,
                             ),
-                            center = Offset(size.width * 0.25f, 110.dp.toPx()),
                             radius = size.width * 0.72f,
-                        ),
-                        radius = size.width * 0.72f,
-                        center = Offset(size.width * 0.25f, 110.dp.toPx()),
-                    )
+                            center = Offset(size.width * 0.25f, 110.dp.toPx()),
+                        )
+                    }
                 }
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter,
@@ -249,6 +307,11 @@ private fun AstraKeyStudioScreen(
                 CompactHeroHeader(
                     isEnabled = uiState.isImeEnabled,
                     isSelected = uiState.isImeSelected,
+                )
+
+                DisplayModeSwitcherCard(
+                    selectedMode = uiState.settings.displayMode,
+                    onSelectMode = onSelectDisplayMode,
                 )
 
                 SetupBentoStepper(
@@ -269,6 +332,7 @@ private fun AstraKeyStudioScreen(
                     onEnter = onPreviewEnter,
                     onCandidateSelected = onPreviewCandidateSelected,
                     onLanguageModeChanged = onPreviewLanguageChanged,
+                    onDisplayModeChanged = onSelectDisplayMode,
                     onOpenUtilityPanel = onOpenUtilityPanel,
                     onCloseUtilityPanel = onCloseUtilityPanel,
                     onEmojiSelected = onPreviewEmojiSelected,
@@ -279,6 +343,7 @@ private fun AstraKeyStudioScreen(
 
                 BentoStudioControlsSection(
                     settings = uiState.settings,
+                    updateState = uiState.updateState,
                     onSelectRgbTheme = onSelectRgbTheme,
                     onSelectOneHandedMode = onSelectOneHandedMode,
                     onGlowRadiusChanged = onGlowRadiusChanged,
@@ -291,6 +356,8 @@ private fun AstraKeyStudioScreen(
                     onAutoCapitalizeChanged = onAutoCapitalizeChanged,
                     onDoubleSpacePeriodChanged = onDoubleSpacePeriodChanged,
                     onResetDefaults = onResetDefaults,
+                    onCheckForUpdates = onCheckForUpdates,
+                    onOpenUpdateDialog = onOpenUpdateDialog,
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -311,6 +378,7 @@ private fun InteractiveKeyboardChassisSection(
     onEnter: () -> Unit,
     onCandidateSelected: (String) -> Unit,
     onLanguageModeChanged: (KeyboardLanguageMode) -> Unit,
+    onDisplayModeChanged: (DisplayMode) -> Unit,
     onOpenUtilityPanel: (UtilityPanelMode) -> Unit,
     onCloseUtilityPanel: () -> Unit,
     onEmojiSelected: (String) -> Unit,
@@ -318,6 +386,7 @@ private fun InteractiveKeyboardChassisSection(
     onToggleOneHandedMode: (OneHandedMode) -> Unit,
     onSwitchToNextSystemIme: () -> Unit,
 ) {
+    val p = LocalStudioPalette.current
     val context = LocalContext.current
     val soundEngine = remember { MechanicalSoundEngine(context) }
     val vibrator = remember {
@@ -348,12 +417,12 @@ private fun InteractiveKeyboardChassisSection(
                     fontSize = 10.sp,
                     letterSpacing = 1.2.sp,
                 ),
-                color = TextMuted,
+                color = p.textMuted,
             )
             Text(
                 text = stringResource(R.string.live_preview_subtitle),
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
-                color = TextSecondary,
+                color = p.textSecondary,
             )
         }
 
@@ -431,6 +500,7 @@ private fun InteractiveKeyboardChassisSection(
                         override fun onEnter(mode: KeyboardLanguageMode) = onEnter()
                         override fun onCandidateSelected(candidate: String) = onCandidateSelected(candidate)
                         override fun onLanguageModeChanged(newMode: KeyboardLanguageMode) = onLanguageModeChanged(newMode)
+                        override fun onDisplayModeChanged(newMode: DisplayMode) = onDisplayModeChanged(newMode)
                         override fun onOpenUtilityPanel(panelMode: UtilityPanelMode) = onOpenUtilityPanel(panelMode)
                         override fun onToggleOneHandedMode(nextMode: OneHandedMode) = onToggleOneHandedMode(nextMode)
                         override fun onSwitchToNextSystemIme() = onSwitchToNextSystemIme()
@@ -504,6 +574,7 @@ private fun InteractiveKeyboardChassisSection(
 @Composable
 private fun BentoStudioControlsSection(
     settings: KeyboardSettings,
+    updateState: UpdateUiState,
     onSelectRgbTheme: (AstraRgbTheme) -> Unit,
     onSelectOneHandedMode: (OneHandedMode) -> Unit,
     onGlowRadiusChanged: (Float) -> Unit,
@@ -516,7 +587,11 @@ private fun BentoStudioControlsSection(
     onAutoCapitalizeChanged: (Boolean) -> Unit,
     onDoubleSpacePeriodChanged: (Boolean) -> Unit,
     onResetDefaults: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
 ) {
+    val p = LocalStudioPalette.current
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier
@@ -528,7 +603,7 @@ private fun BentoStudioControlsSection(
             Icon(
                 imageVector = Icons.Rounded.Palette,
                 contentDescription = null,
-                tint = SolarOrange,
+                tint = p.accentPrimary,
                 modifier = Modifier.size(16.dp),
             )
             Text(
@@ -538,7 +613,7 @@ private fun BentoStudioControlsSection(
                     fontSize = 10.sp,
                     letterSpacing = 1.2.sp,
                 ),
-                color = TextMuted,
+                color = p.textMuted,
             )
         }
 
@@ -553,7 +628,10 @@ private fun BentoStudioControlsSection(
                     onSelectRgbTheme = onSelectRgbTheme,
                 )
 
-                HorizontalDivider(color = CarbonBorder)
+                HorizontalDivider(
+                    thickness = if (p.isEInk) 1.5.dp else 1.dp,
+                    color = p.borderPrimary,
+                )
 
                 TactileSegmentedOneHandedControl(
                     selectedMode = settings.oneHandedMode,
@@ -644,7 +722,10 @@ private fun BentoStudioControlsSection(
                     onValueChange = onKeyHeightChanged,
                 )
 
-                HorizontalDivider(color = CarbonBorder)
+                HorizontalDivider(
+                    thickness = if (p.isEInk) 1.5.dp else 1.dp,
+                    color = p.borderPrimary,
+                )
 
                 PrecisionStudioSlider(
                     icon = Icons.AutoMirrored.Rounded.VolumeUp,
@@ -668,6 +749,14 @@ private fun BentoStudioControlsSection(
             }
         }
 
+        // GitHub Release Updater Card
+        GitHubUpdaterStudioCard(
+            updateState = updateState,
+            installedVersion = BuildConfig.VERSION_NAME,
+            onCheckForUpdates = onCheckForUpdates,
+            onOpenUpdateDialog = onOpenUpdateDialog,
+        )
+
         // Factory Reset Action
         OutlinedButton(
             onClick = onResetDefaults,
@@ -676,23 +765,23 @@ private fun BentoStudioControlsSection(
                 .minimumInteractiveComponentSize()
                 .testTag("reset_defaults_button"),
             shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, CarbonBorder),
+            border = BorderStroke(if (p.isEInk) 1.5.dp else 1.dp, p.borderPrimary),
             colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = CarbonGlass,
-                contentColor = TextSecondary,
+                containerColor = p.cardSurface,
+                contentColor = p.textSecondary,
             ),
         ) {
             Icon(
                 imageVector = Icons.Rounded.RestartAlt,
                 contentDescription = null,
-                tint = SolarAmber,
+                tint = p.accentPrimary,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = stringResource(R.string.setting_reset_defaults),
                 style = MaterialTheme.typography.labelLarge,
-                color = TextPrimary,
+                color = p.textPrimary,
             )
         }
     }

@@ -3,23 +3,44 @@ package com.example
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
+import android.content.SharedPreferences
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.ime.AstraKeyService
 import com.example.ime.AvroPhoneticEngine
 import com.example.ime.ClipboardAndEmojiController
 import com.example.ime.EnglishWordSuggester
 import com.example.ime.UtilityPanelMode
 import com.example.prefs.AstraRgbTheme
+import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardLanguageMode
 import com.example.prefs.KeyboardPrefs
 import com.example.prefs.KeyboardSettings
 import com.example.prefs.OneHandedMode
+import com.example.updater.GitHubReleaseUpdater
+import com.example.updater.ReleaseInfo
+import com.example.updater.UpdateCheckResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class UpdateUiState(
+    val isChecking: Boolean = false,
+    val statusText: String? = null,
+    val availableRelease: ReleaseInfo? = null,
+    val showUpdateDialog: Boolean = false,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Int = 0,
+    val downloadedApkFile: File? = null,
+    val needsInstallPermission: Boolean = false,
+    val errorMessage: String? = null,
+)
 
 data class CompanionUiState(
     val settings: KeyboardSettings = KeyboardSettings(),
@@ -29,6 +50,7 @@ data class CompanionUiState(
     val composingText: String = "",
     val suggestions: List<String> = emptyList(),
     val activeUtilityPanel: UtilityPanelMode = UtilityPanelMode.NONE,
+    val updateState: UpdateUiState = UpdateUiState(),
 ) {
     val displayTestText: String
         get() = committedText + composingText
@@ -46,8 +68,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val uiState: StateFlow<CompanionUiState> = _uiState.asStateFlow()
 
+    private var checkJob: Job? = null
+    private var downloadJob: Job? = null
+
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        val latest = KeyboardPrefs.load(appContext)
+        _uiState.update { current ->
+            if (current.settings == latest) current else current.copy(settings = latest)
+        }
+    }
+
     init {
+        KeyboardPrefs.prefs(appContext).registerOnSharedPreferenceChangeListener(prefListener)
         refreshImeStatus()
+        checkForUpdates(isManual = false)
+    }
+
+    override fun onCleared() {
+        KeyboardPrefs.prefs(appContext).unregisterOnSharedPreferenceChangeListener(prefListener)
+        super.onCleared()
     }
 
     fun refreshImeStatus() {
@@ -282,6 +321,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setDisplayMode(mode: DisplayMode) {
+        updateSettings { it.copy(displayMode = mode) }
+    }
+
     fun setRgbTheme(theme: AstraRgbTheme) {
         updateSettings { it.copy(rgbTheme = theme) }
     }
@@ -340,6 +383,176 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 composingText = "",
                 suggestions = emptyList(),
             )
+        }
+    }
+
+    fun checkForUpdates(isManual: Boolean = true) {
+        if (checkJob?.isActive == true) return
+        checkJob = viewModelScope.launch {
+            _uiState.update { current ->
+                current.copy(
+                    updateState = current.updateState.copy(
+                        isChecking = true,
+                        errorMessage = null,
+                        statusText = if (isManual) "Checking GitHub…" else current.updateState.statusText,
+                    )
+                )
+            }
+            val result = GitHubReleaseUpdater.checkForLatestRelease(BuildConfig.VERSION_NAME)
+            _uiState.update { current ->
+                when (result) {
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        current.copy(
+                            updateState = current.updateState.copy(
+                                isChecking = false,
+                                availableRelease = result.release,
+                                showUpdateDialog = true,
+                                statusText = "Update available: ${result.release.tagName}",
+                                errorMessage = null,
+                            )
+                        )
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        current.copy(
+                            updateState = current.updateState.copy(
+                                isChecking = false,
+                                availableRelease = null,
+                                showUpdateDialog = false,
+                                statusText = "Latest release installed (v${BuildConfig.VERSION_NAME})",
+                                errorMessage = null,
+                            )
+                        )
+                    }
+                    is UpdateCheckResult.Error -> {
+                        current.copy(
+                            updateState = current.updateState.copy(
+                                isChecking = false,
+                                statusText = if (isManual) result.message else "v${BuildConfig.VERSION_NAME} installed",
+                                errorMessage = if (isManual) result.message else null,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun startInAppUpdate() {
+        val state = _uiState.value.updateState
+        val release = state.availableRelease ?: return
+        if (downloadJob?.isActive == true) return
+
+        val existingFile = state.downloadedApkFile
+        if (existingFile != null && existingFile.exists()) {
+            if (GitHubReleaseUpdater.canInstallPackages(appContext)) {
+                _uiState.update {
+                    it.copy(updateState = it.updateState.copy(needsInstallPermission = false, errorMessage = null))
+                }
+                val launched = GitHubReleaseUpdater.launchApkInstaller(appContext, existingFile)
+                if (!launched) {
+                    _uiState.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                errorMessage = "Unable to open Android package installer. Try browser download."
+                            )
+                        )
+                    }
+                }
+            } else {
+                _uiState.update {
+                    it.copy(updateState = it.updateState.copy(needsInstallPermission = true))
+                }
+            }
+            return
+        }
+
+        downloadJob = viewModelScope.launch {
+            _uiState.update { current ->
+                current.copy(
+                    updateState = current.updateState.copy(
+                        isDownloading = true,
+                        downloadProgress = 0,
+                        needsInstallPermission = false,
+                        errorMessage = null,
+                    )
+                )
+            }
+
+            val downloadResult = GitHubReleaseUpdater.downloadApk(
+                context = appContext,
+                release = release,
+                onProgress = { pct ->
+                    _uiState.update { current ->
+                        current.copy(
+                            updateState = current.updateState.copy(downloadProgress = pct)
+                        )
+                    }
+                },
+            )
+
+            downloadResult.fold(
+                onSuccess = { apkFile ->
+                    val canInstall = GitHubReleaseUpdater.canInstallPackages(appContext)
+                    _uiState.update { current ->
+                        current.copy(
+                            updateState = current.updateState.copy(
+                                isDownloading = false,
+                                downloadProgress = 100,
+                                downloadedApkFile = apkFile,
+                                needsInstallPermission = !canInstall,
+                                errorMessage = null,
+                            )
+                        )
+                    }
+                    if (canInstall) {
+                        val launched = GitHubReleaseUpdater.launchApkInstaller(appContext, apkFile)
+                        if (!launched) {
+                            _uiState.update { current ->
+                                current.copy(
+                                    updateState = current.updateState.copy(
+                                        errorMessage = "APK downloaded, but Android installer failed to open."
+                                    )
+                                )
+                            }
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { current ->
+                        current.copy(
+                            updateState = current.updateState.copy(
+                                isDownloading = false,
+                                errorMessage = err.localizedMessage ?: "APK download failed",
+                            )
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun retryInstallIfPermitted() {
+        val state = _uiState.value.updateState
+        val file = state.downloadedApkFile ?: return
+        if (state.needsInstallPermission && file.exists() && GitHubReleaseUpdater.canInstallPackages(appContext)) {
+            _uiState.update { current ->
+                current.copy(updateState = current.updateState.copy(needsInstallPermission = false, errorMessage = null))
+            }
+            GitHubReleaseUpdater.launchApkInstaller(appContext, file)
+        }
+    }
+
+    fun openUpdateDialog() {
+        if (_uiState.value.updateState.availableRelease != null) {
+            _uiState.update { current ->
+                current.copy(updateState = current.updateState.copy(showUpdateDialog = true))
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { current ->
+            current.copy(updateState = current.updateState.copy(showUpdateDialog = false))
         }
     }
 

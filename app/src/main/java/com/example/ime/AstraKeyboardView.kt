@@ -31,6 +31,7 @@ import android.widget.PopupWindow
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
 import com.example.R
+import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardLanguageMode
 import com.example.prefs.KeyboardPrefs
 import com.example.prefs.KeyboardSettings
@@ -47,9 +48,9 @@ import kotlin.math.sin
 /**
  * Hardware-accelerated 120fps Canvas keyboard view for AstraKey.
  * Supports:
- * - Top Utility Toolbar (Emoji, Clipboard, Cursor Pad, One-Handed, Next IME, Settings) & Suggestion Strip
+ * - Top Utility Toolbar (Emoji, Clipboard, Cursor Pad, One-Handed, E-Ink/RGB Toggle, Next IME, Settings) & Suggestion Strip
  * - Dedicated Number Row (1-0) & Long-Press Alternatives Popup Selector
- * - Multi-touch RadialGradient RGB bursts & horizontal Spacebar swipe language switching
+ * - Multi-touch RadialGradient RGB bursts OR zero-glare E-Ink Paper Day Mode
  * - English (QWERTY), Bangla Avro Phonetic, and Bangla Probhat layouts
  */
 class AstraKeyboardView @JvmOverloads constructor(
@@ -65,6 +66,7 @@ class AstraKeyboardView @JvmOverloads constructor(
         fun onEnter(mode: KeyboardLanguageMode)
         fun onCandidateSelected(candidate: String)
         fun onLanguageModeChanged(newMode: KeyboardLanguageMode)
+        fun onDisplayModeChanged(newMode: DisplayMode) {}
         fun onOpenUtilityPanel(panelMode: UtilityPanelMode)
         fun onToggleOneHandedMode(nextMode: OneHandedMode)
         fun onSwitchToNextSystemIme()
@@ -224,6 +226,11 @@ class AstraKeyboardView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 0.9f * density
     }
+    private val eInkOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+        color = EINK_INK
+    }
     private val keyInnerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val keyTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFF4F7FF.toInt()
@@ -304,17 +311,25 @@ class AstraKeyboardView @JvmOverloads constructor(
     private var inlinePopupLabel: String = ""
     private var inlinePopupAccent: Int = 0xFF00F5D4.toInt()
 
+    private val isEInk: Boolean
+        get() = settings.displayMode == DisplayMode.E_INK_PAPER
+
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         post {
             val prevHeight = settings.keyHeightScale
             val prevNumRow = settings.showNumberRow
             val prevOneHanded = settings.oneHandedMode
             val prevMode = settings.languageMode
+            val prevDisplay = settings.displayMode
             settings = KeyboardPrefs.load(context)
             if (key == KeyboardPrefs.KEY_LANGUAGE_MODE && settings.languageMode != prevMode) {
                 languageMode = settings.languageMode
                 currentLayer = KeyboardLayer.PRIMARY
                 shiftState = ShiftState.OFF
+            }
+            if (prevDisplay != settings.displayMode && isEInk) {
+                activeRipples.forEach { it.animator?.cancel() }
+                activeRipples.clear()
             }
             if (prevHeight != settings.keyHeightScale || prevNumRow != settings.showNumberRow) {
                 requestLayout()
@@ -406,6 +421,7 @@ class AstraKeyboardView @JvmOverloads constructor(
         val heightChanged = newSettings.keyHeightScale != settings.keyHeightScale ||
             newSettings.showNumberRow != settings.showNumberRow
         val modeChanged = newSettings.languageMode != languageMode
+        val displayChanged = newSettings.displayMode != settings.displayMode
         val layoutChanged = modeChanged ||
             newSettings.showNumberRow != settings.showNumberRow ||
             newSettings.oneHandedMode != settings.oneHandedMode
@@ -415,6 +431,10 @@ class AstraKeyboardView @JvmOverloads constructor(
             languageMode = newSettings.languageMode
             currentLayer = KeyboardLayer.PRIMARY
             shiftState = ShiftState.OFF
+        }
+        if (displayChanged && isEInk) {
+            activeRipples.forEach { it.animator?.cancel() }
+            activeRipples.clear()
         }
         if (layoutChanged) rebuildKeyBounds()
         if (heightChanged) requestLayout()
@@ -553,7 +573,7 @@ class AstraKeyboardView @JvmOverloads constructor(
     }
 
     private fun syncAmbientAnimator() {
-        if (settings.rgbTheme.isStatic) {
+        if (isEInk || settings.rgbTheme.isStatic) {
             ambientAnimator?.cancel()
             ambientAnimator = null
             return
@@ -582,6 +602,7 @@ class AstraKeyboardView @JvmOverloads constructor(
     }
 
     private fun triggerSweepWave(direction: Int) {
+        if (isEInk) return
         sweepAnimator?.cancel()
         sweepDirection = if (direction >= 0) 1 else -1
         sweepProgress = 0f
@@ -612,6 +633,7 @@ class AstraKeyboardView @JvmOverloads constructor(
     }
 
     private fun spawnRipple(x: Float, y: Float, intensity: Float = 1f) {
+        if (isEInk) return
         while (activeRipples.size >= 14) {
             val oldest = activeRipples.firstOrNull() ?: break
             oldest.animator?.cancel()
@@ -670,10 +692,14 @@ class AstraKeyboardView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
+        chassisPaint.color = if (isEInk) EINK_CHASSIS else 0xFF06070A.toInt()
         canvas.drawRect(0f, 0f, w, h, chassisPaint)
-        drawAmbientUnderGlow(canvas, w, h)
-        drawActiveRipples(canvas)
-        drawSweepWave(canvas, w, h)
+
+        if (!isEInk) {
+            drawAmbientUnderGlow(canvas, w, h)
+            drawActiveRipples(canvas)
+            drawSweepWave(canvas, w, h)
+        }
         drawUtilityToolbarAndSuggestions(canvas, w)
         drawKeys(canvas, w)
         drawOneHandedControls(canvas)
@@ -777,61 +803,85 @@ class AstraKeyboardView @JvmOverloads constructor(
     private fun drawUtilityToolbarAndSuggestions(canvas: Canvas, w: Float) {
         stripActions.clear()
         candidateChips.clear()
+        stripBgPaint.color = if (isEInk) EINK_STRIP_BG else 0xFF090B10.toInt()
         canvas.drawRect(0f, 0f, w, candidateStripHeightPx, stripBgPaint)
 
         val palette = settings.rgbTheme.palette
-        val barH = 2f * density
-        topBarPaint.shader = if (settings.rgbTheme.isStatic) {
-            LinearGradient(0f, 0f, w, 0f, palette, null, Shader.TileMode.CLAMP)
+        if (isEInk) {
+            // Crisp ink bottom border separating utility strip from paper keybed
+            topBarPaint.shader = null
+            topBarPaint.color = EINK_INK
+            canvas.drawRect(0f, candidateStripHeightPx - 1.5f * density, w, candidateStripHeightPx, topBarPaint)
         } else {
-            val shift = ambientPhase * w
-            LinearGradient(
-                shift, 0f, shift + w, 0f,
-                intArrayOf(palette[0], palette[1], palette[2 % palette.size], palette[0]),
-                null,
-                Shader.TileMode.REPEAT,
-            )
+            val barH = 2f * density
+            topBarPaint.shader = if (settings.rgbTheme.isStatic) {
+                LinearGradient(0f, 0f, w, 0f, palette, null, Shader.TileMode.CLAMP)
+            } else {
+                val shift = ambientPhase * w
+                LinearGradient(
+                    shift, 0f, shift + w, 0f,
+                    intArrayOf(palette[0], palette[1], palette[2 % palette.size], palette[0]),
+                    null,
+                    Shader.TileMode.REPEAT,
+                )
+            }
+            canvas.drawRect(0f, 0f, w, barH, topBarPaint)
         }
-        canvas.drawRect(0f, 0f, w, barH, topBarPaint)
 
-        val accent = palette[0]
+        val accent = if (isEInk) EINK_AMBER else palette[0]
+        val iconTint = if (isEInk) EINK_INK else 0xFFD0D9F2.toInt()
         val cy = candidateStripHeightPx * 0.5f
-        val btnSize = 32f * density
+        val btnSize = 31f * density
         val top = cy - btnSize * 0.5f
         val bottom = cy + btnSize * 0.5f
 
         val showSuggestions = candidates.isNotEmpty() && !forceShowToolbar
         if (showSuggestions) {
             // Left button toggles back to Utility Toolbar
-            val toolsRect = RectF(outerPadX + 2f * density, top, outerPadX + 36f * density, bottom)
+            val toolsRect = RectF(outerPadX + 2f * density, top, outerPadX + 35f * density, bottom)
             drawToolbarIconButton(canvas, toolsRect, accent, highlighted = false) { r ->
-                drawGridIcon(canvas, r, 0xFFB8C4E0.toInt())
+                drawGridIcon(canvas, r, iconTint)
             }
             stripActions.add(StripAction("tools_toggle", toolsRect) {
                 forceShowToolbar = true
                 invalidate()
             })
 
-            // Right quick icons: Emoji + Settings
+            // Right quick icons: E-Ink Toggle + Emoji + Settings
             val settingsRect = RectF(w - outerPadX - btnSize, top, w - outerPadX, bottom)
             val emojiRect = RectF(settingsRect.left - btnSize - 4f * density, top, settingsRect.left - 4f * density, bottom)
-            drawToolbarIconButton(canvas, emojiRect, accent, false) { r -> drawEmojiIcon(canvas, r, 0xFFB8C4E0.toInt()) }
-            drawToolbarIconButton(canvas, settingsRect, accent, false) { r -> drawGearIcon(canvas, r, 0xFFB8C4E0.toInt()) }
+            val eInkRect = RectF(emojiRect.left - btnSize - 4f * density, top, emojiRect.left - 4f * density, bottom)
+            drawToolbarIconButton(canvas, eInkRect, accent, isEInk) { r ->
+                drawEInkToggleIcon(canvas, r, if (isEInk) EINK_KEYCAP else iconTint, isEInk)
+            }
+            drawToolbarIconButton(canvas, emojiRect, accent, false) { r -> drawEmojiIcon(canvas, r, iconTint) }
+            drawToolbarIconButton(canvas, settingsRect, accent, false) { r -> drawGearIcon(canvas, r, iconTint) }
+            stripActions.add(StripAction("eink_toggle", eInkRect) { toggleDisplayMode() })
             stripActions.add(StripAction("emoji", emojiRect) { listener?.onOpenUtilityPanel(UtilityPanelMode.EMOJI) })
             stripActions.add(StripAction("settings", settingsRect) { listener?.onOpenSettings() })
 
             // Candidate / suggestion chips in middle
             var x = toolsRect.right + 8f * density
-            val maxRight = emojiRect.left - 8f * density
+            val maxRight = eInkRect.left - 8f * density
             candidates.forEachIndexed { idx, word ->
                 val chipW = (chipTextPaint.measureText(word) + 22f * density).coerceAtLeast(48f * density)
                 if (x + chipW <= maxRight) {
                     val rect = RectF(x, top, x + chipW, bottom)
-                    chipBgPaint.color = if (idx == 0) ColorUtils.setAlphaComponent(accent, 42) else 0xFF131722.toInt()
-                    canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
-                    chipBorderPaint.color = if (idx == 0) ColorUtils.setAlphaComponent(accent, 210) else 0xFF23293D.toInt()
-                    canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
-                    chipTextPaint.color = if (idx == 0) Color.WHITE else 0xFFD5DDF5.toInt()
+                    if (isEInk) {
+                        chipBgPaint.color = if (idx == 0) EINK_INK else EINK_KEYCAP
+                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
+                        chipBorderPaint.strokeWidth = 1.4f * density
+                        chipBorderPaint.color = EINK_INK
+                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
+                        chipTextPaint.color = if (idx == 0) EINK_KEYCAP else EINK_INK
+                    } else {
+                        chipBgPaint.color = if (idx == 0) ColorUtils.setAlphaComponent(accent, 42) else 0xFF131722.toInt()
+                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
+                        chipBorderPaint.strokeWidth = 1.1f * density
+                        chipBorderPaint.color = if (idx == 0) ColorUtils.setAlphaComponent(accent, 210) else 0xFF23293D.toInt()
+                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
+                        chipTextPaint.color = if (idx == 0) Color.WHITE else 0xFFD5DDF5.toInt()
+                    }
                     chipTextPaint.isFakeBoldText = idx == 0
                     val ty = rect.centerY() - (chipTextPaint.descent() + chipTextPaint.ascent()) * 0.5f
                     canvas.drawText(word, rect.centerX(), ty, chipTextPaint)
@@ -842,14 +892,15 @@ class AstraKeyboardView @JvmOverloads constructor(
             return
         }
 
-        // Utility Toolbar Mode: Layout pill on left + 6 quick-access utility icons
-        val pillW = 62f * density
+        // Utility Toolbar Mode: Layout pill on left + 7 quick-access utility icons (incl. E-Ink / RGB switch)
+        val pillW = 58f * density
         val pillRect = RectF(outerPadX + 2f * density, top, outerPadX + 2f * density + pillW, bottom)
-        chipBgPaint.color = 0xFF141824.toInt()
+        chipBgPaint.color = if (isEInk) EINK_KEYCAP else 0xFF141824.toInt()
         canvas.drawRoundRect(pillRect, 8f * density, 8f * density, chipBgPaint)
-        chipBorderPaint.color = ColorUtils.setAlphaComponent(accent, 145)
+        chipBorderPaint.strokeWidth = if (isEInk) 1.5f * density else 1.1f * density
+        chipBorderPaint.color = if (isEInk) EINK_INK else ColorUtils.setAlphaComponent(accent, 145)
         canvas.drawRoundRect(pillRect, 8f * density, 8f * density, chipBorderPaint)
-        stripStatusPaint.color = accent
+        stripStatusPaint.color = if (isEInk) EINK_INK else accent
         val pillY = pillRect.centerY() - (stripStatusPaint.descent() + stripStatusPaint.ascent()) * 0.5f
         canvas.drawText(languageMode.shortBadge, pillRect.centerX(), pillY, stripStatusPaint)
         stripActions.add(StripAction("lang_pill", pillRect) {
@@ -861,34 +912,43 @@ class AstraKeyboardView @JvmOverloads constructor(
             }
         })
 
-        // 6 utility buttons evenly spaced across remaining toolbar width
-        val iconsStartX = pillRect.right + 8f * density
+        // 7 utility buttons evenly spaced across remaining toolbar width
+        val iconsStartX = pillRect.right + 6f * density
         val iconsEndX = w - outerPadX - 2f * density
-        val slotCount = 6
+        val slotCount = 7
         val slotW = (iconsEndX - iconsStartX) / slotCount
 
         fun slotRect(index: Int): RectF {
             val cx = iconsStartX + slotW * (index + 0.5f)
-            val half = min(btnSize, slotW - 4f * density) * 0.5f
+            val half = min(btnSize, slotW - 3f * density) * 0.5f
             return RectF(cx - half, top, cx + half, bottom)
         }
 
         val rEmoji = slotRect(0)
-        drawToolbarIconButton(canvas, rEmoji, accent, false) { r -> drawEmojiIcon(canvas, r, 0xFFD0D9F2.toInt()) }
+        drawToolbarIconButton(canvas, rEmoji, accent, false) { r -> drawEmojiIcon(canvas, r, iconTint) }
         stripActions.add(StripAction("emoji", rEmoji) { listener?.onOpenUtilityPanel(UtilityPanelMode.EMOJI) })
 
         val rClip = slotRect(1)
-        drawToolbarIconButton(canvas, rClip, accent, false) { r -> drawClipboardIcon(canvas, r, 0xFFD0D9F2.toInt()) }
+        drawToolbarIconButton(canvas, rClip, accent, false) { r -> drawClipboardIcon(canvas, r, iconTint) }
         stripActions.add(StripAction("clipboard", rClip) { listener?.onOpenUtilityPanel(UtilityPanelMode.CLIPBOARD) })
 
         val rCursor = slotRect(2)
-        drawToolbarIconButton(canvas, rCursor, accent, false) { r -> drawCursorIcon(canvas, r, 0xFFD0D9F2.toInt()) }
+        drawToolbarIconButton(canvas, rCursor, accent, false) { r -> drawCursorIcon(canvas, r, iconTint) }
         stripActions.add(StripAction("cursor", rCursor) { listener?.onOpenUtilityPanel(UtilityPanelMode.CURSOR) })
 
         val rOneHand = slotRect(3)
         val oneHandActive = settings.oneHandedMode != OneHandedMode.OFF
         drawToolbarIconButton(canvas, rOneHand, accent, oneHandActive) { r ->
-            drawOneHandedIcon(canvas, r, if (oneHandActive) accent else 0xFFD0D9F2.toInt())
+            drawOneHandedIcon(
+                canvas,
+                r,
+                when {
+                    isEInk && oneHandActive -> EINK_KEYCAP
+                    isEInk -> EINK_INK
+                    oneHandActive -> accent
+                    else -> iconTint
+                },
+            )
         }
         stripActions.add(StripAction("one_handed", rOneHand) {
             val next = settings.oneHandedMode.next()
@@ -896,13 +956,32 @@ class AstraKeyboardView @JvmOverloads constructor(
             listener?.onToggleOneHandedMode(next)
         })
 
-        val rGlobe = slotRect(4)
-        drawToolbarIconButton(canvas, rGlobe, accent, false) { r -> drawGlobeIcon(canvas, r, 0xFFD0D9F2.toInt()) }
+        val rEInk = slotRect(4)
+        drawToolbarIconButton(canvas, rEInk, accent, isEInk) { r ->
+            drawEInkToggleIcon(canvas, r, if (isEInk) EINK_KEYCAP else iconTint, isEInk)
+        }
+        stripActions.add(StripAction("eink_toggle", rEInk) { toggleDisplayMode() })
+
+        val rGlobe = slotRect(5)
+        drawToolbarIconButton(canvas, rGlobe, accent, false) { r -> drawGlobeIcon(canvas, r, iconTint) }
         stripActions.add(StripAction("next_ime", rGlobe) { listener?.onSwitchToNextSystemIme() })
 
-        val rGear = slotRect(5)
-        drawToolbarIconButton(canvas, rGear, accent, false) { r -> drawGearIcon(canvas, r, 0xFFD0D9F2.toInt()) }
+        val rGear = slotRect(6)
+        drawToolbarIconButton(canvas, rGear, accent, false) { r -> drawGearIcon(canvas, r, iconTint) }
         stripActions.add(StripAction("settings", rGear) { listener?.onOpenSettings() })
+    }
+
+    private fun toggleDisplayMode() {
+        val next = settings.displayMode.toggle()
+        KeyboardPrefs.saveDisplayMode(context, next)
+        settings = settings.copy(displayMode = next)
+        if (next == DisplayMode.E_INK_PAPER) {
+            activeRipples.forEach { it.animator?.cancel() }
+            activeRipples.clear()
+        }
+        syncAmbientAnimator()
+        listener?.onDisplayModeChanged(next)
+        invalidate()
     }
 
     private fun drawToolbarIconButton(
@@ -912,11 +991,48 @@ class AstraKeyboardView @JvmOverloads constructor(
         highlighted: Boolean,
         drawIcon: (RectF) -> Unit,
     ) {
-        chipBgPaint.color = if (highlighted) ColorUtils.setAlphaComponent(accent, 38) else 0xFF131722.toInt()
-        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
-        chipBorderPaint.color = if (highlighted) accent else 0xFF23293D.toInt()
-        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
+        if (isEInk) {
+            chipBgPaint.color = if (highlighted) EINK_INK else EINK_KEYCAP
+            canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
+            chipBorderPaint.strokeWidth = 1.4f * density
+            chipBorderPaint.color = EINK_INK
+            canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
+        } else {
+            chipBgPaint.color = if (highlighted) ColorUtils.setAlphaComponent(accent, 38) else 0xFF131722.toInt()
+            canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
+            chipBorderPaint.strokeWidth = 1.1f * density
+            chipBorderPaint.color = if (highlighted) accent else 0xFF23293D.toInt()
+            canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
+        }
         drawIcon(rect)
+    }
+
+    private fun drawEInkToggleIcon(canvas: Canvas, rect: RectF, color: Int, activeEInk: Boolean) {
+        stripIconPaint.color = color
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        if (activeEInk) {
+            // Half-filled contrast / E-Ink page emblem
+            val r = 6.2f * density
+            canvas.drawCircle(cx, cy, r, stripIconPaint)
+            tempRect.set(cx - r, cy - r, cx + r, cy + r)
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = EINK_AMBER }
+            canvas.drawArc(tempRect, -90f, 180f, true, fillPaint)
+        } else {
+            // Sun / Paper Day Mode toggle icon
+            val coreR = 3.2f * density
+            canvas.drawCircle(cx, cy, coreR, stripIconPaint)
+            val innerR = 5.2f * density
+            val outerR = 7.1f * density
+            for (i in 0 until 8) {
+                val angle = i * (Math.PI / 4.0)
+                val x1 = cx + (cos(angle) * innerR).toFloat()
+                val y1 = cy + (sin(angle) * innerR).toFloat()
+                val x2 = cx + (cos(angle) * outerR).toFloat()
+                val y2 = cy + (sin(angle) * outerR).toFloat()
+                canvas.drawLine(x1, y1, x2, y2, stripIconPaint)
+            }
+        }
     }
 
     private fun drawEmojiIcon(canvas: Canvas, rect: RectF, color: Int) {
@@ -950,7 +1066,6 @@ class AstraKeyboardView @JvmOverloads constructor(
         val arm = 6.8f * density
         canvas.drawLine(cx - arm, cy, cx + arm, cy, stripIconPaint)
         canvas.drawLine(cx, cy - arm, cx, cy + arm, stripIconPaint)
-        // Arrowheads
         val tip = 2.4f * density
         canvas.drawLine(cx - arm, cy, cx - arm + tip, cy - tip, stripIconPaint)
         canvas.drawLine(cx - arm, cy, cx - arm + tip, cy + tip, stripIconPaint)
@@ -1010,11 +1125,19 @@ class AstraKeyboardView @JvmOverloads constructor(
 
     private fun drawOneHandedControls(canvas: Canvas) {
         if (settings.oneHandedMode == OneHandedMode.OFF || oneHandedExpandRect.isEmpty) return
-        val accent = settings.rgbTheme.palette[0]
-        chipBgPaint.color = 0xFF12151E.toInt()
-        chipBorderPaint.color = ColorUtils.setAlphaComponent(accent, 140)
+        if (isEInk) {
+            chipBgPaint.color = EINK_KEYCAP
+            chipBorderPaint.strokeWidth = 1.5f * density
+            chipBorderPaint.color = EINK_INK
+            keyTextPaint.color = EINK_INK
+        } else {
+            val accent = settings.rgbTheme.palette[0]
+            chipBgPaint.color = 0xFF12151E.toInt()
+            chipBorderPaint.strokeWidth = 1.1f * density
+            chipBorderPaint.color = ColorUtils.setAlphaComponent(accent, 140)
+            keyTextPaint.color = accent
+        }
         keyTextPaint.textSize = 16f * density
-        keyTextPaint.color = accent
 
         canvas.drawRoundRect(oneHandedExpandRect, 9f * density, 9f * density, chipBgPaint)
         canvas.drawRoundRect(oneHandedExpandRect, 9f * density, 9f * density, chipBorderPaint)
@@ -1029,6 +1152,11 @@ class AstraKeyboardView @JvmOverloads constructor(
 
     private fun drawKeys(canvas: Canvas, viewWidth: Float) {
         val isShifted = shiftState != ShiftState.OFF && currentLayer == KeyboardLayer.PRIMARY
+        if (isEInk) {
+            drawEInkKeys(canvas, isShifted)
+            return
+        }
+
         val sweepBeamCenterX = if (sweepProgress in 0f..1f) {
             val beamW = viewWidth * 0.36f
             if (sweepDirection >= 0) -beamW * 0.5f + sweepProgress * (viewWidth + beamW)
@@ -1222,6 +1350,123 @@ class AstraKeyboardView @JvmOverloads constructor(
         }
     }
 
+    private fun drawEInkKeys(canvas: Canvas, isShifted: Boolean) {
+        keyFacePaint.shader = null
+        keyTextPaint.clearShadowLayer()
+        spaceBadgePaint.clearShadowLayer()
+
+        for (kb in keyBoundsList) {
+            val key = kb.key
+            val isPressed = pressedKeyIds.contains(key.id)
+            val pressOffset = if (isPressed) pressDepthPx else 0f
+
+            // Layer 1: Solid sharp mechanical bottom bevel (#27272A) for 3D keycap depth
+            tempSkirtRect.set(
+                kb.rect.left,
+                kb.rect.top + 2.4f * density,
+                kb.rect.right,
+                kb.rect.bottom,
+            )
+            keySkirtPaint.color = EINK_BEVEL
+            canvas.drawRoundRect(tempSkirtRect, keyCornerRadius, keyCornerRadius, keySkirtPaint)
+
+            // Layer 2: Crisp off-white keycap (#F7F5F0) or inverted solid ink-black flash (#18181B) when pressed
+            tempRect.set(
+                kb.rect.left + 0.5f * density,
+                kb.rect.top + pressOffset,
+                kb.rect.right - 0.5f * density,
+                kb.rect.bottom - skirtDepthPx + pressOffset,
+            )
+            keyFacePaint.color = when {
+                isPressed -> EINK_INK
+                key.isModifier -> EINK_MODIFIER_CAP
+                else -> EINK_KEYCAP
+            }
+            canvas.drawRoundRect(tempRect, keyCornerRadius, keyCornerRadius, keyFacePaint)
+
+            // Crisp 1.5dp #18181B ink outline
+            eInkOutlinePaint.color = EINK_INK
+            canvas.drawRoundRect(tempRect, keyCornerRadius, keyCornerRadius, eInkOutlinePaint)
+
+            // Mechanical Shift / Space indicators
+            if (key.type == KeyType.SHIFT && currentLayer == KeyboardLayer.PRIMARY) {
+                shiftLedPaint.color = when {
+                    isPressed -> EINK_KEYCAP
+                    shiftState == ShiftState.CAPS_LOCK -> EINK_AMBER
+                    shiftState == ShiftState.SINGLE -> EINK_INK
+                    else -> 0xFFA39E93.toInt()
+                }
+                val ledW = tempRect.width() * 0.36f
+                val ledH = 2.4f * density
+                val ledLeft = tempRect.centerX() - ledW * 0.5f
+                val ledTop = tempRect.top + 4f * density
+                tempLedRect.set(ledLeft, ledTop, ledLeft + ledW, ledTop + ledH)
+                canvas.drawRoundRect(tempLedRect, ledH, ledH, shiftLedPaint)
+            }
+
+            if (key.type == KeyType.SPACE) {
+                val ledW = tempRect.width() * 0.34f
+                val ledH = 2.0f * density
+                val ledLeft = tempRect.centerX() - ledW * 0.5f
+                val ledTop = tempRect.bottom - 5.2f * density
+                tempLedRect.set(ledLeft, ledTop, ledLeft + ledW, ledTop + ledH)
+                shiftLedPaint.color = if (isPressed) EINK_KEYCAP else EINK_AMBER
+                canvas.drawRoundRect(tempLedRect, ledH, ledH, shiftLedPaint)
+            }
+
+            // Layer 3: Sharp E-Ink legend (inverted off-white on solid ink-black when pressed)
+            drawEInkKeyLegend(canvas, key, tempRect, isShifted, isPressed)
+        }
+    }
+
+    private fun drawEInkKeyLegend(
+        canvas: Canvas,
+        key: KeySpec,
+        rect: RectF,
+        isShifted: Boolean,
+        isPressed: Boolean,
+    ) {
+        if (key.type == KeyType.SPACE) {
+            spaceBadgePaint.color = if (isPressed) EINK_KEYCAP else EINK_INK
+            val textY = rect.centerY() - 1.2f * density - (spaceBadgePaint.descent() + spaceBadgePaint.ascent()) * 0.5f
+            canvas.drawText(languageMode.spaceLabel, rect.centerX(), textY, spaceBadgePaint)
+            return
+        }
+
+        val label = when {
+            key.type == KeyType.ENTER -> enterLabel
+            key.type == KeyType.CHARACTER && isShifted -> key.shiftLabel ?: key.primaryLabel.uppercase()
+            else -> key.primaryLabel
+        }
+
+        val compactFactor = if (settings.oneHandedMode == OneHandedMode.OFF) 1f else 0.9f
+        keyTextPaint.textSize = when {
+            key.type == KeyType.ENTER && label.length > 2 -> 11f * density * compactFactor
+            key.type == KeyType.SYMBOLS_SWITCH -> 12.5f * density * compactFactor
+            key.type == KeyType.EMOJI -> 17.5f * density * compactFactor
+            key.type == KeyType.SHIFT || key.type == KeyType.BACKSPACE -> 17f * density * compactFactor
+            languageMode == KeyboardLanguageMode.BANGLA_PROBHAT && currentLayer == KeyboardLayer.PRIMARY -> 15.5f * density * compactFactor
+            else -> 17.5f * density * compactFactor
+        }
+
+        keyTextPaint.color = when {
+            isPressed -> EINK_KEYCAP
+            key.type == KeyType.ENTER -> EINK_AMBER
+            key.type == KeyType.SHIFT && shiftState == ShiftState.CAPS_LOCK -> EINK_AMBER
+            else -> EINK_INK
+        }
+
+        val textY = rect.centerY() - (keyTextPaint.descent() + keyTextPaint.ascent()) * 0.5f
+        canvas.drawText(label, rect.centerX(), textY, keyTextPaint)
+
+        val hint = key.secondaryHint ?: key.altChars.firstOrNull()?.takeIf { !settings.showNumberRow || languageMode == KeyboardLanguageMode.BANGLA_PROBHAT }
+        if (hint != null && currentLayer == KeyboardLayer.PRIMARY && !isShifted) {
+            keyHintPaint.color = if (isPressed) EINK_KEYCAP else EINK_HINT_INK
+            canvas.drawText(hint, rect.right - 4.5f * density, rect.top + 11f * density, keyHintPaint)
+            keyHintPaint.color = 0xFF838EAC.toInt()
+        }
+    }
+
     private fun drawKeyLegend(
         canvas: Canvas,
         key: KeySpec,
@@ -1304,9 +1549,12 @@ class AstraKeyboardView @JvmOverloads constructor(
         val top = max(4f * density, kb.rect.top - popupH - 4f * density)
 
         tempInlinePopupRect.set(left, top, left + popupW, top + popupH)
+        inlinePopupBgPaint.color = if (isEInk) EINK_KEYCAP else 0xFF161922.toInt()
         canvas.drawRoundRect(tempInlinePopupRect, 10f * density, 10f * density, inlinePopupBgPaint)
-        inlinePopupBorderPaint.color = inlinePopupAccent
+        inlinePopupBorderPaint.color = if (isEInk) EINK_INK else inlinePopupAccent
         canvas.drawRoundRect(tempInlinePopupRect, 10f * density, 10f * density, inlinePopupBorderPaint)
+        inlinePopupTextPaint.textSize = 22f * density
+        inlinePopupTextPaint.color = if (isEInk) EINK_INK else Color.WHITE
         val textY = tempInlinePopupRect.centerY() - (inlinePopupTextPaint.descent() + inlinePopupTextPaint.ascent()) * 0.5f
         canvas.drawText(inlinePopupLabel, tempInlinePopupRect.centerX(), textY, inlinePopupTextPaint)
     }
@@ -1322,16 +1570,19 @@ class AstraKeyboardView @JvmOverloads constructor(
         altPopupStartXInView = left + padX
 
         altPopupRect.set(left, top, left + totalW, top + cellH)
-        inlinePopupGlowPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 42)
-        inlinePopupGlowPaint.strokeWidth = 6f * density
-        canvas.drawRoundRect(altPopupRect, 12f * density, 12f * density, inlinePopupGlowPaint)
+        if (!isEInk) {
+            inlinePopupGlowPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 42)
+            inlinePopupGlowPaint.strokeWidth = 6f * density
+            canvas.drawRoundRect(altPopupRect, 12f * density, 12f * density, inlinePopupGlowPaint)
 
-        inlinePopupGlowPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 95)
-        inlinePopupGlowPaint.strokeWidth = 3.2f * density
-        canvas.drawRoundRect(altPopupRect, 12f * density, 12f * density, inlinePopupGlowPaint)
+            inlinePopupGlowPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 95)
+            inlinePopupGlowPaint.strokeWidth = 3.2f * density
+            canvas.drawRoundRect(altPopupRect, 12f * density, 12f * density, inlinePopupGlowPaint)
+        }
 
+        inlinePopupBgPaint.color = if (isEInk) EINK_KEYCAP else 0xFF161922.toInt()
         canvas.drawRoundRect(altPopupRect, 11f * density, 11f * density, inlinePopupBgPaint)
-        inlinePopupBorderPaint.color = NEON_CYAN_COLOR
+        inlinePopupBorderPaint.color = if (isEInk) EINK_INK else NEON_CYAN_COLOR
         canvas.drawRoundRect(altPopupRect, 11f * density, 11f * density, inlinePopupBorderPaint)
 
         altCellRects.clear()
@@ -1340,14 +1591,24 @@ class AstraKeyboardView @JvmOverloads constructor(
             val cellRect = RectF(cl, top + 4f * density, cl + altPopupCellWidthPx, top + cellH - 4f * density)
             altCellRects.add(cellRect)
             if (idx == altSelectedIndex) {
-                keyInnerGlowPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 82)
-                canvas.drawRoundRect(cellRect, 8f * density, 8f * density, keyInnerGlowPaint)
-                inlinePopupGlowPaint.color = NEON_CYAN_COLOR
-                inlinePopupGlowPaint.strokeWidth = 1.2f * density
-                canvas.drawRoundRect(cellRect, 8f * density, 8f * density, inlinePopupGlowPaint)
+                if (isEInk) {
+                    keyInnerGlowPaint.color = EINK_INK
+                    canvas.drawRoundRect(cellRect, 8f * density, 8f * density, keyInnerGlowPaint)
+                } else {
+                    keyInnerGlowPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 82)
+                    canvas.drawRoundRect(cellRect, 8f * density, 8f * density, keyInnerGlowPaint)
+                    inlinePopupGlowPaint.color = NEON_CYAN_COLOR
+                    inlinePopupGlowPaint.strokeWidth = 1.2f * density
+                    canvas.drawRoundRect(cellRect, 8f * density, 8f * density, inlinePopupGlowPaint)
+                }
             }
             inlinePopupTextPaint.textSize = 18f * density
-            inlinePopupTextPaint.color = if (idx == altSelectedIndex) Color.WHITE else 0xFFE2E8F8.toInt()
+            inlinePopupTextPaint.color = when {
+                isEInk && idx == altSelectedIndex -> EINK_KEYCAP
+                isEInk -> EINK_INK
+                idx == altSelectedIndex -> Color.WHITE
+                else -> 0xFFE2E8F8.toInt()
+            }
             val ty = cellRect.centerY() - (inlinePopupTextPaint.descent() + inlinePopupTextPaint.ascent()) * 0.5f
             canvas.drawText(ch, cellRect.centerX(), ty, inlinePopupTextPaint)
         }
@@ -1658,7 +1919,7 @@ class AstraKeyboardView @JvmOverloads constructor(
 
         val popupW = totalW.toInt()
         val popupH = (56f * density).toInt()
-        altPopupView.update(altCharsList, altSelectedIndex)
+        altPopupView.update(altCharsList, altSelectedIndex, isEInk)
 
         val location = IntArray(2)
         getLocationInWindow(location)
@@ -1694,7 +1955,7 @@ class AstraKeyboardView @JvmOverloads constructor(
             altSelectedIndex = idx
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             if (!isInlinePreview) {
-                altPopupView.update(altCharsList, altSelectedIndex)
+                altPopupView.update(altCharsList, altSelectedIndex, isEInk)
             }
         }
     }
@@ -1780,7 +2041,7 @@ class AstraKeyboardView @JvmOverloads constructor(
         } else {
             key.primaryLabel
         }
-        val accent = ambientColorAt(kb.centerX, kb.centerY, max(1f, width.toFloat()))
+        val accent = if (isEInk) EINK_INK else ambientColorAt(kb.centerX, kb.centerY, max(1f, width.toFloat()))
 
         if (isInlinePreview) {
             inlinePopupKey = kb
@@ -1793,7 +2054,7 @@ class AstraKeyboardView @JvmOverloads constructor(
 
         val popupW = max(kb.rect.width() * 1.45f, 50f * density).toInt()
         val popupH = (58f * density).toInt()
-        popupBubbleView.update(label, accent)
+        popupBubbleView.update(label, accent, isEInk)
 
         val location = IntArray(2)
         getLocationInWindow(location)
@@ -1833,6 +2094,7 @@ class AstraKeyboardView @JvmOverloads constructor(
     ) : View(context) {
         private var label: String = ""
         private var accentColor: Int = 0xFF00F5D4.toInt()
+        private var eInkMode: Boolean = false
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0D0F14.toInt() }
         private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1849,9 +2111,10 @@ class AstraKeyboardView @JvmOverloads constructor(
         }
         private val rect = RectF()
 
-        fun update(newLabel: String, newAccent: Int) {
+        fun update(newLabel: String, newAccent: Int, isEInk: Boolean) {
             label = newLabel
             accentColor = newAccent
+            eInkMode = isEInk
             invalidate()
         }
 
@@ -1860,11 +2123,16 @@ class AstraKeyboardView @JvmOverloads constructor(
             val pad = 3f * density
             rect.set(pad, pad, width - pad, height - pad)
             val radius = 12f * density
+            bgPaint.color = if (eInkMode) EINK_KEYCAP else 0xFF0D0F14.toInt()
             canvas.drawRoundRect(rect, radius, radius, bgPaint)
-            glowPaint.color = ColorUtils.setAlphaComponent(accentColor, 48)
-            canvas.drawRoundRect(rect, radius, radius, glowPaint)
-            borderPaint.color = accentColor
+            if (!eInkMode) {
+                glowPaint.color = ColorUtils.setAlphaComponent(accentColor, 48)
+                canvas.drawRoundRect(rect, radius, radius, glowPaint)
+            }
+            borderPaint.strokeWidth = if (eInkMode) 1.5f * density else 2f * density
+            borderPaint.color = if (eInkMode) EINK_INK else accentColor
             canvas.drawRoundRect(rect, radius, radius, borderPaint)
+            textPaint.color = if (eInkMode) EINK_INK else Color.WHITE
             val textY = rect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f
             canvas.drawText(label, rect.centerX(), textY, textPaint)
         }
@@ -1877,6 +2145,7 @@ class AstraKeyboardView @JvmOverloads constructor(
     ) : View(context) {
         private var chars: List<String> = emptyList()
         private var selectedIndex: Int = 0
+        private var eInkMode: Boolean = false
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF161922.toInt() }
         private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1907,9 +2176,10 @@ class AstraKeyboardView @JvmOverloads constructor(
             setLayerType(LAYER_TYPE_HARDWARE, null)
         }
 
-        fun update(list: List<String>, selected: Int) {
+        fun update(list: List<String>, selected: Int, isEInk: Boolean) {
             chars = list
             selectedIndex = selected
+            eInkMode = isEInk
             invalidate()
         }
 
@@ -1920,16 +2190,19 @@ class AstraKeyboardView @JvmOverloads constructor(
             rect.set(pad, pad, width - pad, height - pad)
             val corner = 11f * density
 
-            // Outer cyan neon halo
-            glowPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 45)
-            glowPaint.strokeWidth = 5.5f * density
-            canvas.drawRoundRect(rect, corner, corner, glowPaint)
+            if (!eInkMode) {
+                glowPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 45)
+                glowPaint.strokeWidth = 5.5f * density
+                canvas.drawRoundRect(rect, corner, corner, glowPaint)
 
-            glowPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 100)
-            glowPaint.strokeWidth = 3.0f * density
-            canvas.drawRoundRect(rect, corner, corner, glowPaint)
+                glowPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 100)
+                glowPaint.strokeWidth = 3.0f * density
+                canvas.drawRoundRect(rect, corner, corner, glowPaint)
+            }
 
-            // Dark #161922 fill + crisp #00F5D4 border
+            bgPaint.color = if (eInkMode) EINK_KEYCAP else 0xFF161922.toInt()
+            borderPaint.color = if (eInkMode) EINK_INK else NEON_CYAN_COLOR
+            borderPaint.strokeWidth = if (eInkMode) 1.5f * density else 1.8f * density
             canvas.drawRoundRect(rect, corner, corner, bgPaint)
             canvas.drawRoundRect(rect, corner, corner, borderPaint)
 
@@ -1940,11 +2213,21 @@ class AstraKeyboardView @JvmOverloads constructor(
                 cellRect.set(l, rect.top + 3f * density, l + cellW, rect.bottom - 3f * density)
                 val isSelected = idx == selectedIndex
                 if (isSelected) {
-                    selPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 82)
-                    canvas.drawRoundRect(cellRect, 8f * density, 8f * density, selPaint)
-                    canvas.drawRoundRect(cellRect, 8f * density, 8f * density, selBorderPaint)
+                    if (eInkMode) {
+                        selPaint.color = EINK_INK
+                        canvas.drawRoundRect(cellRect, 8f * density, 8f * density, selPaint)
+                    } else {
+                        selPaint.color = ColorUtils.setAlphaComponent(NEON_CYAN_COLOR, 82)
+                        canvas.drawRoundRect(cellRect, 8f * density, 8f * density, selPaint)
+                        canvas.drawRoundRect(cellRect, 8f * density, 8f * density, selBorderPaint)
+                    }
                 }
-                textPaint.color = if (isSelected) Color.WHITE else 0xFFE2E8F8.toInt()
+                textPaint.color = when {
+                    eInkMode && isSelected -> EINK_KEYCAP
+                    eInkMode -> EINK_INK
+                    isSelected -> Color.WHITE
+                    else -> 0xFFE2E8F8.toInt()
+                }
                 val ty = cellRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f
                 canvas.drawText(ch, cellRect.centerX(), ty, textPaint)
             }
@@ -1954,5 +2237,14 @@ class AstraKeyboardView @JvmOverloads constructor(
     companion object {
         private const val ALT_LONG_PRESS_MS = 350L
         private const val NEON_CYAN_COLOR = 0xFF00F5D4.toInt()
+
+        private const val EINK_CHASSIS = 0xFFDFDBD2.toInt()
+        private const val EINK_STRIP_BG = 0xFFE8E4DC.toInt()
+        private const val EINK_KEYCAP = 0xFFF7F5F0.toInt()
+        private const val EINK_MODIFIER_CAP = 0xFFEAE6DD.toInt()
+        private const val EINK_INK = 0xFF18181B.toInt()
+        private const val EINK_BEVEL = 0xFF27272A.toInt()
+        private const val EINK_HINT_INK = 0xFF52525B.toInt()
+        private const val EINK_AMBER = 0xFFD95D00.toInt()
     }
 }

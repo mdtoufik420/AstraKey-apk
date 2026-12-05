@@ -23,6 +23,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.R
+import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardPrefs
 import com.example.prefs.KeyboardSettings
 
@@ -66,9 +67,14 @@ class EmojiPanelView @JvmOverloads constructor(
     private val categoryTabViews = mutableMapOf<EmojiCategory, TextView>()
     private val emojiRecyclerView: RecyclerView
     private val emojiAdapter: EmojiGridAdapter
+    private val bottomDivider: View
+    private val bottomBar: LinearLayout
     private val abcButton: TextView
     private val categoryTitleView: TextView
     private val backspaceButton: TextView
+
+    private val isEInkMode: Boolean
+        get() = settings.displayMode == DisplayMode.E_INK_PAPER
 
     private val backspaceRepeatRunnable = object : Runnable {
         override fun run() {
@@ -140,7 +146,7 @@ class EmojiPanelView @JvmOverloads constructor(
         )
 
         // Subtle divider above bottom bar
-        val bottomDivider = View(context).apply {
+        bottomDivider = View(context).apply {
             setBackgroundColor(ColorUtils.setAlphaComponent(COLOR_CYAN, 48))
         }
         addView(
@@ -149,7 +155,7 @@ class EmojiPanelView @JvmOverloads constructor(
         )
 
         // Bottom control bar: ABC | Category Badge | Backspace
-        val bottomBar = LinearLayout(context).apply {
+        bottomBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(COLOR_SURFACE_BOTTOM)
@@ -216,6 +222,7 @@ class EmojiPanelView @JvmOverloads constructor(
             LayoutParams(LayoutParams.MATCH_PARENT, dp(58)),
         )
 
+        applyThemeVisuals()
         refreshContent()
     }
 
@@ -279,41 +286,112 @@ class EmojiPanelView @JvmOverloads constructor(
     }
 
     private fun updateTabSelectionStyles() {
+        val eInk = isEInkMode
         val accent = settings.rgbTheme.palette.firstOrNull() ?: COLOR_CYAN
         val secondary = settings.rgbTheme.palette.lastOrNull() ?: COLOR_MAGENTA
         categoryTitleView.text = selectedCategory.label
 
         categoryTabViews.forEach { (cat, view) ->
             val selected = cat == selectedCategory
-            view.background = if (selected) {
-                buildPillRipple(
-                    fillColor = ColorUtils.setAlphaComponent(accent, 38),
-                    strokeColor = COLOR_CYAN,
-                    rippleColor = secondary,
-                    cornerRadiusDp = 9f,
-                )
+            view.background = if (eInk) {
+                if (selected) {
+                    buildPillRipple(
+                        fillColor = COLOR_EINK_INK,
+                        strokeColor = COLOR_EINK_INK,
+                        rippleColor = COLOR_EINK_AMBER,
+                        cornerRadiusDp = 9f,
+                    )
+                } else {
+                    buildPillRipple(
+                        fillColor = COLOR_EINK_KEYCAP,
+                        strokeColor = COLOR_EINK_MUTED,
+                        rippleColor = COLOR_EINK_INK,
+                        cornerRadiusDp = 9f,
+                    )
+                }
             } else {
-                buildPillRipple(
-                    fillColor = COLOR_KEYCAP,
-                    strokeColor = ColorUtils.setAlphaComponent(COLOR_BORDER_DIM, 180),
-                    rippleColor = COLOR_CYAN,
-                    cornerRadiusDp = 9f,
-                )
+                if (selected) {
+                    buildPillRipple(
+                        fillColor = ColorUtils.setAlphaComponent(accent, 38),
+                        strokeColor = COLOR_CYAN,
+                        rippleColor = secondary,
+                        cornerRadiusDp = 9f,
+                    )
+                } else {
+                    buildPillRipple(
+                        fillColor = COLOR_KEYCAP,
+                        strokeColor = ColorUtils.setAlphaComponent(COLOR_BORDER_DIM, 180),
+                        rippleColor = COLOR_CYAN,
+                        cornerRadiusDp = 9f,
+                    )
+                }
             }
-            view.alpha = if (selected) 1f else 0.72f
+            view.alpha = if (selected) 1f else if (eInk) 0.88f else 0.72f
         }
+    }
+
+    private fun applyThemeVisuals() {
+        val eInk = isEInkMode
+        if (eInk) {
+            setBackgroundColor(COLOR_EINK_BG)
+            topRgbStrip.setBackgroundColor(COLOR_EINK_INK)
+            categoryTabRow.setBackgroundColor(COLOR_EINK_SURFACE)
+            emojiRecyclerView.setBackgroundColor(COLOR_EINK_BG)
+            bottomDivider.setBackgroundColor(COLOR_EINK_INK)
+            bottomBar.setBackgroundColor(COLOR_EINK_SURFACE)
+            categoryTitleView.setTextColor(COLOR_EINK_MUTED)
+
+            abcButton.setTextColor(COLOR_EINK_INK)
+            abcButton.background = buildPillRipple(
+                fillColor = COLOR_EINK_KEYCAP,
+                strokeColor = COLOR_EINK_INK,
+                rippleColor = COLOR_EINK_INK,
+                cornerRadiusDp = 10f,
+            )
+            backspaceButton.setTextColor(COLOR_EINK_AMBER)
+            backspaceButton.background = buildPillRipple(
+                fillColor = COLOR_EINK_KEYCAP,
+                strokeColor = COLOR_EINK_INK,
+                rippleColor = COLOR_EINK_AMBER,
+                cornerRadiusDp = 10f,
+            )
+        } else {
+            setBackgroundColor(COLOR_BG)
+            val palette = settings.rgbTheme.palette
+            val c1 = palette.getOrElse(0) { COLOR_CYAN }
+            val c2 = palette.getOrElse(1) { COLOR_VIOLET }
+            val c3 = palette.getOrElse(2) { COLOR_MAGENTA }
+            topRgbStrip.background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(c1, c2, c3),
+            )
+            categoryTabRow.setBackgroundColor(COLOR_SURFACE_TOP)
+            emojiRecyclerView.setBackgroundColor(COLOR_BG)
+            bottomDivider.setBackgroundColor(ColorUtils.setAlphaComponent(COLOR_CYAN, 48))
+            bottomBar.setBackgroundColor(COLOR_SURFACE_BOTTOM)
+            categoryTitleView.setTextColor(COLOR_TEXT_MUTED)
+
+            abcButton.setTextColor(COLOR_CYAN)
+            abcButton.background = buildPillRipple(
+                fillColor = COLOR_KEYCAP,
+                strokeColor = COLOR_CYAN,
+                rippleColor = COLOR_CYAN,
+                cornerRadiusDp = 10f,
+            )
+            backspaceButton.setTextColor(COLOR_MAGENTA)
+            backspaceButton.background = buildPillRipple(
+                fillColor = COLOR_KEYCAP,
+                strokeColor = COLOR_MAGENTA,
+                rippleColor = COLOR_MAGENTA,
+                cornerRadiusDp = 10f,
+            )
+        }
+        emojiAdapter.setEInkMode(eInk)
     }
 
     fun updateSettings(newSettings: KeyboardSettings) {
         settings = newSettings
-        val palette = newSettings.rgbTheme.palette
-        val c1 = palette.getOrElse(0) { COLOR_CYAN }
-        val c2 = palette.getOrElse(1) { COLOR_VIOLET }
-        val c3 = palette.getOrElse(2) { COLOR_MAGENTA }
-        topRgbStrip.background = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(c1, c2, c3),
-        )
+        applyThemeVisuals()
         updateTabSelectionStyles()
         requestLayout()
     }
@@ -356,11 +434,12 @@ class EmojiPanelView @JvmOverloads constructor(
         rippleColor: Int,
         cornerRadiusDp: Float,
     ): RippleDrawable {
+        val strokePx = ((if (isEInkMode) 1.5f else 1.2f) * density).toInt().coerceAtLeast(1)
         val shape = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = cornerRadiusDp * density
             setColor(fillColor)
-            setStroke((1.2f * density).toInt().coerceAtLeast(1), strokeColor)
+            setStroke(strokePx, strokeColor)
         }
         return RippleDrawable(
             ColorStateList.valueOf(ColorUtils.setAlphaComponent(rippleColor, 72)),
@@ -376,9 +455,18 @@ class EmojiPanelView @JvmOverloads constructor(
     ) : RecyclerView.Adapter<EmojiGridAdapter.EmojiViewHolder>() {
 
         private var items: List<String> = emptyList()
+        private var eInkEnabled: Boolean = isEInkMode
 
         init {
             setHasStableIds(true)
+        }
+
+        @SuppressLint("NotifyDataSetChanged")
+        fun setEInkMode(enabled: Boolean) {
+            if (eInkEnabled != enabled) {
+                eInkEnabled = enabled
+                notifyDataSetChanged()
+            }
         }
 
         @SuppressLint("NotifyDataSetChanged")
@@ -399,30 +487,31 @@ class EmojiPanelView @JvmOverloads constructor(
                 )
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
-                setTextColor(Color.WHITE)
-                background = RippleDrawable(
-                    ColorStateList.valueOf(ColorUtils.setAlphaComponent(COLOR_CYAN, 90)),
-                    null,
-                    GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(Color.WHITE)
-                    },
-                )
             }
             return EmojiViewHolder(tv)
         }
 
         override fun onBindViewHolder(holder: EmojiViewHolder, position: Int) {
             val emoji = items[position]
-            holder.bind(emoji)
+            holder.bind(emoji, eInkEnabled)
         }
 
         override fun getItemCount(): Int = items.size
 
         inner class EmojiViewHolder(private val textView: TextView) : RecyclerView.ViewHolder(textView) {
-            fun bind(emoji: String) {
+            fun bind(emoji: String, eInk: Boolean) {
                 textView.text = emoji
                 textView.contentDescription = emoji
+                textView.setTextColor(if (eInk) COLOR_EINK_INK else Color.WHITE)
+                val rippleTint = if (eInk) COLOR_EINK_INK else COLOR_CYAN
+                textView.background = RippleDrawable(
+                    ColorStateList.valueOf(ColorUtils.setAlphaComponent(rippleTint, if (eInk) 42 else 90)),
+                    null,
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.WHITE)
+                    },
+                )
                 textView.setOnClickListener {
                     onEmojiClick(emoji)
                 }
@@ -444,5 +533,12 @@ class EmojiPanelView @JvmOverloads constructor(
         private const val COLOR_CYAN = 0xFF00F5D4.toInt()
         private const val COLOR_MAGENTA = 0xFFFF006E.toInt()
         private const val COLOR_VIOLET = 0xFF7B2CBF.toInt()
+
+        private const val COLOR_EINK_BG = 0xFFDFDBD2.toInt()
+        private const val COLOR_EINK_SURFACE = 0xFFEFECE6.toInt()
+        private const val COLOR_EINK_KEYCAP = 0xFFF7F5F0.toInt()
+        private const val COLOR_EINK_INK = 0xFF18181B.toInt()
+        private const val COLOR_EINK_MUTED = 0xFF4C4B47.toInt()
+        private const val COLOR_EINK_AMBER = 0xFFD95D00.toInt()
     }
 }

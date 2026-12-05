@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import com.example.MainActivity
 import com.example.audio.KeySoundKind
 import com.example.audio.MechanicalSoundEngine
+import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardLanguageMode
 import com.example.prefs.KeyboardPrefs
 import com.example.prefs.KeyboardSettings
@@ -334,6 +335,12 @@ class AstraKeyService :
         keyboardView?.setCandidates(emptyList())
         settings = settings.copy(languageMode = newMode)
         updateAutoCapitalization()
+    }
+
+    override fun onDisplayModeChanged(newMode: DisplayMode) {
+        settings = settings.copy(displayMode = newMode)
+        emojiPanelView?.updateSettings(settings)
+        utilityPanelView?.updateSettings(settings)
     }
 
     override fun onOpenUtilityPanel(panelMode: UtilityPanelMode) {

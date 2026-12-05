@@ -40,13 +40,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -65,6 +72,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -80,27 +88,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.UpdateUiState
 import com.example.ime.UtilityPanelMode
 import com.example.prefs.AstraRgbTheme
+import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardLanguageMode
 import com.example.prefs.KeyboardSettings
 import com.example.prefs.OneHandedMode
-import com.example.ui.theme.AluminumChassis
 import com.example.ui.theme.CarbonBorder
-import com.example.ui.theme.CarbonGlass
-import com.example.ui.theme.CarbonSurfaceHigh
+import com.example.ui.theme.EInkInkBlack
+import com.example.ui.theme.EInkKeyInk
+import com.example.ui.theme.EInkSolarAmber
+import com.example.ui.theme.EInkStoneSurface
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalStudioPalette
 import com.example.ui.theme.MetallicEdgeDim
 import com.example.ui.theme.MetallicHighlight
 import com.example.ui.theme.NeonMint
-import com.example.ui.theme.OledScreenBg
-import com.example.ui.theme.RecessedSlot
 import com.example.ui.theme.SolarAmber
 import com.example.ui.theme.SolarOrange
 import com.example.ui.theme.SpaceGroteskFamily
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TitaniumWhite
 import kotlin.math.PI
 import kotlin.math.cos
@@ -110,25 +117,37 @@ import kotlin.math.sin
 fun CarbonGlassCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 20.dp,
-    borderBrush: Brush = Brush.verticalGradient(
-        listOf(MetallicHighlight, CarbonBorder, MetallicEdgeDim)
-    ),
-    borderWidth: Dp = 1.dp,
+    borderBrush: Brush? = null,
+    borderWidth: Dp? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val p = LocalStudioPalette.current
     val shape = RoundedCornerShape(cornerRadius)
+    val effectiveBorderWidth = borderWidth ?: if (p.isEInk) 1.5.dp else 1.dp
+    val effectiveBorderBrush = borderBrush ?: if (p.isEInk) {
+        SolidColor(p.borderPrimary)
+    } else {
+        Brush.verticalGradient(listOf(MetallicHighlight, CarbonBorder, MetallicEdgeDim))
+    }
+
     Surface(
         modifier = modifier
-            .shadow(
-                elevation = 14.dp,
-                shape = shape,
-                ambientColor = Color.Black,
-                spotColor = Color.Black,
+            .then(
+                if (p.isEInk) {
+                    Modifier
+                } else {
+                    Modifier.shadow(
+                        elevation = 14.dp,
+                        shape = shape,
+                        ambientColor = Color.Black,
+                        spotColor = Color.Black,
+                    )
+                }
             )
             .clip(shape),
         shape = shape,
-        color = CarbonGlass,
-        border = BorderStroke(borderWidth, borderBrush),
+        color = p.cardSurface,
+        border = BorderStroke(effectiveBorderWidth, effectiveBorderBrush),
     ) {
         Column(content = content)
     }
@@ -139,20 +158,21 @@ fun CompactHeroHeader(
     isEnabled: Boolean,
     isSelected: Boolean,
 ) {
+    val p = LocalStudioPalette.current
     val statusText: String
     val statusColor: Color
     when {
         isEnabled && isSelected -> {
             statusText = stringResource(R.string.status_active)
-            statusColor = NeonMint
+            statusColor = p.statusReady
         }
         isEnabled -> {
             statusText = stringResource(R.string.status_enabled_only)
-            statusColor = SolarAmber
+            statusColor = p.statusWarn
         }
         else -> {
             statusText = stringResource(R.string.status_not_enabled)
-            statusColor = SolarOrange
+            statusColor = p.accentPrimary
         }
     }
 
@@ -187,49 +207,65 @@ fun CompactHeroHeader(
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val outerRadius = size.minDimension / 2f - 2.dp.toPx()
 
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                SolarOrange.copy(alpha = 0.28f),
-                                Color.Transparent,
-                            ),
+                    if (p.isEInk) {
+                        drawCircle(
+                            color = EInkInkBlack.copy(alpha = 0.28f),
+                            radius = outerRadius,
                             center = center,
+                            style = Stroke(width = 1.2.dp.toPx()),
+                        )
+                        drawArc(
+                            color = EInkInkBlack,
+                            startAngle = orbitAngle,
+                            sweepAngle = 110f,
+                            useCenter = false,
+                            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Butt),
+                        )
+                    } else {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    SolarOrange.copy(alpha = 0.28f),
+                                    Color.Transparent,
+                                ),
+                                center = center,
+                                radius = outerRadius * 1.15f,
+                            ),
                             radius = outerRadius * 1.15f,
-                        ),
-                        radius = outerRadius * 1.15f,
-                        center = center,
-                    )
+                            center = center,
+                        )
 
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.12f),
-                        radius = outerRadius,
-                        center = center,
-                        style = Stroke(width = 1.dp.toPx()),
-                    )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.12f),
+                            radius = outerRadius,
+                            center = center,
+                            style = Stroke(width = 1.dp.toPx()),
+                        )
 
-                    drawArc(
-                        brush = Brush.sweepGradient(
-                            listOf(
-                                Color.Transparent,
-                                SolarOrange,
-                                TitaniumWhite,
-                                Color.Transparent,
-                            )
-                        ),
-                        startAngle = orbitAngle,
-                        sweepAngle = 140f,
-                        useCenter = false,
-                        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
-                    )
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    SolarOrange,
+                                    TitaniumWhite,
+                                    Color.Transparent,
+                                )
+                            ),
+                            startAngle = orbitAngle,
+                            sweepAngle = 140f,
+                            useCenter = false,
+                            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
+                        )
 
-                    val rad = (orbitAngle + 70f) * (PI / 180.0)
-                    val dotX = center.x + (outerRadius * cos(rad)).toFloat()
-                    val dotY = center.y + (outerRadius * sin(rad)).toFloat()
-                    drawCircle(
-                        color = TitaniumWhite,
-                        radius = 2.dp.toPx(),
-                        center = Offset(dotX, dotY),
-                    )
+                        val rad = (orbitAngle + 70f) * (PI / 180.0)
+                        val dotX = center.x + (outerRadius * cos(rad)).toFloat()
+                        val dotY = center.y + (outerRadius * sin(rad)).toFloat()
+                        drawCircle(
+                            color = TitaniumWhite,
+                            radius = 2.dp.toPx(),
+                            center = Offset(dotX, dotY),
+                        )
+                    }
                 }
 
                 Box(
@@ -237,10 +273,12 @@ fun CompactHeroHeader(
                         .size(48.dp)
                         .clip(CircleShape)
                         .border(
-                            width = 1.2.dp,
-                            brush = Brush.linearGradient(
-                                listOf(SolarOrange, TitaniumWhite, SolarAmber)
-                            ),
+                            width = if (p.isEInk) 1.5.dp else 1.2.dp,
+                            brush = if (p.isEInk) {
+                                SolidColor(EInkInkBlack)
+                            } else {
+                                Brush.linearGradient(listOf(SolarOrange, TitaniumWhite, SolarAmber))
+                            },
                             shape = CircleShape,
                         )
                         .padding(2.dp)
@@ -266,9 +304,11 @@ fun CompactHeroHeader(
                         fontSize = 25.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.4).sp,
-                        brush = Brush.linearGradient(
-                            listOf(TitaniumWhite, SolarAmber, SolarOrange)
-                        ),
+                        brush = if (p.isEInk) {
+                            SolidColor(EInkInkBlack)
+                        } else {
+                            Brush.linearGradient(listOf(TitaniumWhite, SolarAmber, SolarOrange))
+                        },
                     ),
                     maxLines = 1,
                 )
@@ -279,7 +319,7 @@ fun CompactHeroHeader(
                         fontSize = 10.sp,
                         letterSpacing = 0.8.sp,
                     ),
-                    color = TextSecondary,
+                    color = p.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -289,9 +329,12 @@ fun CompactHeroHeader(
         Spacer(modifier = Modifier.width(8.dp))
 
         Surface(
-            color = RecessedSlot,
+            color = if (p.isEInk) p.cardSurface else p.recessedSlot,
             shape = RoundedCornerShape(50),
-            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+            border = BorderStroke(
+                width = if (p.isEInk) 1.5.dp else 1.dp,
+                color = if (p.isEInk) p.borderPrimary else statusColor.copy(alpha = 0.45f),
+            ),
             modifier = Modifier.testTag("ime_status_badge"),
         ) {
             Row(
@@ -313,10 +356,166 @@ fun CompactHeroHeader(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.6.sp,
                     ),
-                    color = statusColor,
+                    color = if (p.isEInk) p.textPrimary else statusColor,
                     maxLines = 1,
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun DisplayModeSwitcherCard(
+    selectedMode: DisplayMode,
+    onSelectMode: (DisplayMode) -> Unit,
+) {
+    val p = LocalStudioPalette.current
+    CarbonGlassCard(cornerRadius = 18.dp) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.display_mode_title),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.1.sp,
+                    ),
+                    color = p.textMuted,
+                )
+                Text(
+                    text = stringResource(R.string.display_mode_sync_hint),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 9.5.sp,
+                    ),
+                    color = p.accentPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DisplayModeOptionTile(
+                    title = stringResource(R.string.display_mode_cosmic),
+                    subtitle = "OLED RGB Matrix",
+                    icon = Icons.Rounded.DarkMode,
+                    selected = selectedMode == DisplayMode.COSMIC_RGB,
+                    testTag = "display_mode_cosmic_rgb",
+                    onClick = { onSelectMode(DisplayMode.COSMIC_RGB) },
+                    modifier = Modifier.weight(1f),
+                )
+                DisplayModeOptionTile(
+                    title = stringResource(R.string.display_mode_eink),
+                    subtitle = "Zero-Glare Daylight",
+                    icon = Icons.Rounded.LightMode,
+                    selected = selectedMode == DisplayMode.E_INK_PAPER,
+                    testTag = "display_mode_e_ink_paper",
+                    onClick = { onSelectMode(DisplayMode.E_INK_PAPER) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisplayModeOptionTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalStudioPalette.current
+    val shape = RoundedCornerShape(14.dp)
+    val containerColor = when {
+        p.isEInk && selected -> EInkKeyInk
+        p.isEInk -> EInkStoneSurface
+        selected -> Color(0xFF1A1E2B)
+        else -> p.recessedSlot
+    }
+    val contentColor = when {
+        p.isEInk && selected -> EInkStoneSurface
+        p.isEInk -> EInkInkBlack
+        selected -> TitaniumWhite
+        else -> p.textSecondary
+    }
+    val borderStroke = when {
+        p.isEInk -> BorderStroke(1.5.dp, EInkInkBlack)
+        selected -> BorderStroke(1.4.dp, Brush.linearGradient(listOf(SolarOrange, SolarAmber)))
+        else -> BorderStroke(1.dp, CarbonBorder)
+    }
+
+    Surface(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(shape)
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        shape = shape,
+        color = containerColor,
+        border = borderStroke,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) {
+                    if (p.isEInk) EInkSolarAmber else SolarAmber
+                } else {
+                    p.textSecondary
+                },
+                modifier = Modifier.size(20.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 12.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 9.5.sp,
+                    ),
+                    color = if (p.isEInk && selected) EInkStoneSurface.copy(alpha = 0.8f) else p.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (selected) p.accentPrimary else p.textMuted.copy(alpha = 0.3f)
+                    )
+            )
         }
     }
 }
@@ -328,6 +527,7 @@ fun SetupBentoStepper(
     onOpenSettings: () -> Unit,
     onChooseKeyboard: () -> Unit,
 ) {
+    val p = LocalStudioPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = stringResource(R.string.setup_wizard_title),
@@ -336,7 +536,7 @@ fun SetupBentoStepper(
                 fontSize = 10.sp,
                 letterSpacing = 1.2.sp,
             ),
-            color = TextMuted,
+            color = p.textMuted,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
 
@@ -386,6 +586,7 @@ private fun SetupBentoTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val p = LocalStudioPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -397,16 +598,20 @@ private fun SetupBentoTile(
         label = "bentoStepScale",
     )
 
-    val borderBrush = when {
-        isCompleted -> Brush.linearGradient(
-            listOf(NeonMint.copy(alpha = 0.5f), CarbonBorder)
-        )
-        isHighlighted -> Brush.linearGradient(
-            listOf(SolarOrange.copy(alpha = 0.85f), TitaniumWhite.copy(alpha = 0.3f))
-        )
-        else -> Brush.linearGradient(
-            listOf(SolarOrange.copy(alpha = 0.38f), MetallicHighlight)
-        )
+    val borderBrush = if (p.isEInk) {
+        SolidColor(p.borderPrimary)
+    } else {
+        when {
+            isCompleted -> Brush.linearGradient(
+                listOf(NeonMint.copy(alpha = 0.5f), CarbonBorder)
+            )
+            isHighlighted -> Brush.linearGradient(
+                listOf(SolarOrange.copy(alpha = 0.85f), TitaniumWhite.copy(alpha = 0.3f))
+            )
+            else -> Brush.linearGradient(
+                listOf(SolarOrange.copy(alpha = 0.38f), MetallicHighlight)
+            )
+        }
     }
 
     val shape = RoundedCornerShape(20.dp)
@@ -417,29 +622,41 @@ private fun SetupBentoTile(
                 scaleY = scale
             }
             .minimumInteractiveComponentSize()
-            .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+            .then(
+                if (p.isEInk) {
+                    Modifier
+                } else {
+                    Modifier.shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                }
+            )
             .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(color = SolarOrange),
+                indication = androidx.compose.material3.ripple(color = p.accentPrimary),
                 onClick = onClick,
             )
             .testTag(testTag),
         shape = shape,
-        color = CarbonGlass,
-        border = BorderStroke(1.dp, borderBrush),
+        color = p.cardSurface,
+        border = BorderStroke(if (p.isEInk) 1.5.dp else 1.dp, borderBrush),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        if (isHighlighted) {
-                            listOf(SolarOrange.copy(alpha = 0.12f), Color.Transparent)
-                        } else {
-                            listOf(Color.White.copy(alpha = 0.03f), Color.Transparent)
-                        }
-                    )
+                .then(
+                    if (p.isEInk) {
+                        Modifier
+                    } else {
+                        Modifier.background(
+                            Brush.verticalGradient(
+                                if (isHighlighted) {
+                                    listOf(SolarOrange.copy(alpha = 0.12f), Color.Transparent)
+                                } else {
+                                    listOf(Color.White.copy(alpha = 0.03f), Color.Transparent)
+                                }
+                            )
+                        )
+                    }
                 )
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -450,9 +667,9 @@ private fun SetupBentoTile(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Surface(
-                    color = RecessedSlot,
+                    color = p.recessedSlot,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, CarbonBorder),
+                    border = BorderStroke(if (p.isEInk) 1.dp else 1.dp, p.borderPrimary),
                 ) {
                     Text(
                         text = stepNumber,
@@ -461,7 +678,7 @@ private fun SetupBentoTile(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                         ),
-                        color = if (isCompleted) NeonMint else SolarAmber,
+                        color = if (isCompleted) p.statusReady else p.accentPrimary,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                     )
                 }
@@ -469,7 +686,7 @@ private fun SetupBentoTile(
                 Icon(
                     imageVector = if (isCompleted) Icons.Rounded.CheckCircle else icon,
                     contentDescription = null,
-                    tint = if (isCompleted) NeonMint else TitaniumWhite.copy(alpha = 0.82f),
+                    tint = if (isCompleted) p.statusReady else p.textPrimary.copy(alpha = 0.85f),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -480,14 +697,14 @@ private fun SetupBentoTile(
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
                     ),
-                    color = TextPrimary,
+                    color = p.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.5.sp),
-                    color = TextSecondary,
+                    color = p.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -505,13 +722,13 @@ private fun SetupBentoTile(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.6.sp,
                     ),
-                    color = if (isCompleted) NeonMint else SolarAmber,
+                    color = if (isCompleted) p.statusReady else p.accentPrimary,
                 )
                 if (!isCompleted) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = null,
-                        tint = SolarAmber,
+                        tint = p.accentPrimary,
                         modifier = Modifier.size(14.dp),
                     )
                 }
@@ -530,51 +747,70 @@ fun CncKeyboardChassis(
     onToggleOneHandedMode: (OneHandedMode) -> Unit,
     keyboardContent: @Composable () -> Unit,
 ) {
+    val p = LocalStudioPalette.current
     val chassisShape = RoundedCornerShape(22.dp)
-    val themeAccent = Color(settings.rgbTheme.accentHex)
+    val themeAccent = if (p.isEInk) p.accentPrimary else Color(settings.rgbTheme.accentHex)
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(18.dp, chassisShape, ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(chassisShape)
-            .drawBehind {
-                // Subtle brushed dark-aluminum micro-grain lines
-                val step = 3.dp.toPx()
-                var y = 0f
-                while (y < size.height) {
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.014f),
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 0.8f,
-                    )
-                    y += step
+            .then(
+                if (p.isEInk) {
+                    Modifier
+                } else {
+                    Modifier.shadow(18.dp, chassisShape, ambientColor = Color.Black, spotColor = Color.Black)
                 }
-            },
+            )
+            .clip(chassisShape)
+            .then(
+                if (p.isEInk) {
+                    Modifier
+                } else {
+                    Modifier.drawBehind {
+                        val step = 3.dp.toPx()
+                        var y = 0f
+                        while (y < size.height) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.014f),
+                                start = Offset(0f, y),
+                                end = Offset(size.width, y),
+                                strokeWidth = 0.8f,
+                            )
+                            y += step
+                        }
+                    }
+                }
+            ),
         shape = chassisShape,
-        color = AluminumChassis,
+        color = p.chassisSurface,
         border = BorderStroke(
             width = 1.5.dp,
-            brush = Brush.linearGradient(
-                listOf(
-                    TitaniumWhite.copy(alpha = 0.24f),
-                    Color.White.copy(alpha = 0.06f),
-                    SolarOrange.copy(alpha = 0.24f),
+            brush = if (p.isEInk) {
+                SolidColor(p.borderPrimary)
+            } else {
+                Brush.linearGradient(
+                    listOf(
+                        TitaniumWhite.copy(alpha = 0.24f),
+                        Color.White.copy(alpha = 0.06f),
+                        SolarOrange.copy(alpha = 0.24f),
+                    )
                 )
-            ),
+            },
         ),
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Recessed OLED-style Hardware Telemetry & Quick-Access Bar
+            // Recessed Hardware Telemetry & Quick-Access Bar
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                color = OledScreenBg,
-                border = BorderStroke(1.dp, Color(0xFF1D222D)),
+                color = p.oledSurface,
+                border = BorderStroke(
+                    width = if (p.isEInk) 1.5.dp else 1.dp,
+                    color = if (p.isEInk) p.borderPrimary else Color(0xFF1D222D),
+                ),
             ) {
                 Row(
                     modifier = Modifier
@@ -592,9 +828,12 @@ fun CncKeyboardChassis(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(7.dp))
                                 .clickable { onCycleLanguage(settings.languageMode.next(1)) },
-                            color = SolarOrange.copy(alpha = 0.16f),
+                            color = if (p.isEInk) EInkKeyInk else SolarOrange.copy(alpha = 0.16f),
                             shape = RoundedCornerShape(7.dp),
-                            border = BorderStroke(1.dp, SolarOrange.copy(alpha = 0.5f)),
+                            border = BorderStroke(
+                                width = if (p.isEInk) 1.2.dp else 1.dp,
+                                color = if (p.isEInk) EInkKeyInk else SolarOrange.copy(alpha = 0.5f),
+                            ),
                         ) {
                             Text(
                                 text = settings.languageMode.shortBadge,
@@ -603,7 +842,7 @@ fun CncKeyboardChassis(
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
                                 ),
-                                color = TitaniumWhite,
+                                color = if (p.isEInk) EInkStoneSurface else TitaniumWhite,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
@@ -619,13 +858,13 @@ fun CncKeyboardChassis(
                                     .background(themeAccent)
                             )
                             Text(
-                                text = settings.rgbTheme.label.uppercase(),
+                                text = if (p.isEInk) "E-INK PAPER" else settings.rgbTheme.label.uppercase(),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 10.sp,
                                     letterSpacing = 0.7.sp,
                                 ),
-                                color = TextSecondary,
+                                color = p.textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -682,13 +921,17 @@ fun CncKeyboardChassis(
                 }
             }
 
-            // Inner CNC keyboard switch bay cavity
+            // Inner keyboard switch bay cavity
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF040508))
-                    .border(1.dp, Color(0xFF171B24), RoundedCornerShape(14.dp)),
+                    .background(if (p.isEInk) p.chassisSurface else Color(0xFF040508))
+                    .border(
+                        width = if (p.isEInk) 1.5.dp else 1.dp,
+                        color = if (p.isEInk) p.borderPrimary else Color(0xFF171B24),
+                        shape = RoundedCornerShape(14.dp),
+                    ),
             ) {
                 keyboardContent()
             }
@@ -703,12 +946,22 @@ private fun OledQuickActionButton(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val p = LocalStudioPalette.current
     val bg by animateColorAsState(
-        targetValue = if (selected) SolarOrange.copy(alpha = 0.2f) else Color.Transparent,
+        targetValue = when {
+            p.isEInk && selected -> EInkKeyInk
+            selected -> SolarOrange.copy(alpha = 0.2f)
+            else -> Color.Transparent
+        },
         label = "oledBtnBg",
     )
     val tint by animateColorAsState(
-        targetValue = if (selected) SolarAmber else TextSecondary,
+        targetValue = when {
+            p.isEInk && selected -> EInkStoneSurface
+            p.isEInk -> EInkInkBlack
+            selected -> SolarAmber
+            else -> p.textSecondary
+        },
         label = "oledBtnTint",
     )
     Box(
@@ -725,7 +978,11 @@ private fun OledQuickActionButton(
                 .background(bg)
                 .border(
                     width = if (selected) 1.dp else 0.dp,
-                    color = if (selected) SolarOrange.copy(alpha = 0.55f) else Color.Transparent,
+                    color = if (selected) {
+                        if (p.isEInk) EInkKeyInk else SolarOrange.copy(alpha = 0.55f)
+                    } else {
+                        Color.Transparent
+                    },
                     shape = RoundedCornerShape(8.dp),
                 ),
             contentAlignment = Alignment.Center,
@@ -745,6 +1002,7 @@ fun ThemeSwatchBentoGrid(
     selectedTheme: AstraRgbTheme,
     onSelectRgbTheme: (AstraRgbTheme) -> Unit,
 ) {
+    val p = LocalStudioPalette.current
     val curatedOrder = remember {
         listOf(
             AstraRgbTheme.SOLAR_SUPERNOVA,
@@ -755,15 +1013,31 @@ fun ThemeSwatchBentoGrid(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = stringResource(R.string.rgb_theme_label),
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 10.sp,
-                letterSpacing = 1.1.sp,
-            ),
-            color = TextMuted,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.rgb_theme_label),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.1.sp,
+                ),
+                color = p.textMuted,
+            )
+            if (p.isEInk) {
+                Text(
+                    text = "APPLIES IN RGB MODE",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 9.sp,
+                    ),
+                    color = p.accentPrimary,
+                )
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -809,6 +1083,7 @@ private fun ThemeSwatchCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val p = LocalStudioPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -818,14 +1093,21 @@ private fun ThemeSwatchCard(
     )
 
     val paletteColors = remember(theme) { theme.palette.map { Color(it) } }
-    val activeBorder = remember {
-        Brush.linearGradient(listOf(SolarOrange, TitaniumWhite, SolarAmber))
+    val activeBorder = remember(p.isEInk) {
+        if (p.isEInk) SolidColor(EInkInkBlack) else Brush.linearGradient(listOf(SolarOrange, TitaniumWhite, SolarAmber))
     }
-    val inactiveBorder = remember {
-        Brush.verticalGradient(listOf(MetallicHighlight, CarbonBorder))
+    val inactiveBorder = remember(p.isEInk) {
+        if (p.isEInk) SolidColor(EInkInkBlack.copy(alpha = 0.5f)) else Brush.verticalGradient(listOf(MetallicHighlight, CarbonBorder))
     }
 
     val shape = RoundedCornerShape(16.dp)
+    val bgColor = when {
+        p.isEInk && selected -> EInkKeyInk
+        p.isEInk -> p.recessedSlot
+        selected -> Color(0xFF151923)
+        else -> p.recessedSlot
+    }
+
     Surface(
         modifier = modifier
             .graphicsLayer {
@@ -836,14 +1118,14 @@ private fun ThemeSwatchCard(
             .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(color = SolarOrange),
+                indication = androidx.compose.material3.ripple(color = p.accentPrimary),
                 onClick = onClick,
             )
             .testTag("rgb_theme_${theme.id}"),
         shape = shape,
-        color = if (selected) Color(0xFF151923) else RecessedSlot,
+        color = bgColor,
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
+            width = if (p.isEInk || selected) 1.5.dp else 1.dp,
             brush = if (selected) activeBorder else inactiveBorder,
         ),
     ) {
@@ -856,19 +1138,20 @@ private fun ThemeSwatchCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Live glowing gradient orb
                 Canvas(modifier = Modifier.size(22.dp)) {
                     val center = Offset(size.width / 2f, size.height / 2f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                paletteColors.first().copy(alpha = 0.55f),
-                                Color.Transparent,
+                    if (!p.isEInk) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    paletteColors.first().copy(alpha = 0.55f),
+                                    Color.Transparent,
+                                ),
+                                center = center,
+                                radius = size.minDimension * 0.65f,
                             ),
-                            center = center,
-                            radius = size.minDimension * 0.65f,
-                        ),
-                    )
+                        )
+                    }
                     drawCircle(
                         brush = Brush.linearGradient(paletteColors),
                         radius = size.minDimension * 0.36f,
@@ -876,7 +1159,6 @@ private fun ThemeSwatchCard(
                     )
                 }
 
-                // Multi-color LED spectrum bar preview
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -898,7 +1180,12 @@ private fun ThemeSwatchCard(
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         ),
-                        color = if (selected) TitaniumWhite else TextSecondary,
+                        color = when {
+                            p.isEInk && selected -> EInkStoneSurface
+                            p.isEInk -> EInkInkBlack
+                            selected -> TitaniumWhite
+                            else -> p.textSecondary
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -909,7 +1196,11 @@ private fun ThemeSwatchCard(
                             fontSize = 9.sp,
                             letterSpacing = 0.6.sp,
                         ),
-                        color = if (selected) SolarAmber else TextMuted,
+                        color = when {
+                            p.isEInk && selected -> EInkSolarAmber
+                            selected -> SolarAmber
+                            else -> p.textMuted
+                        },
                     )
                 }
 
@@ -917,7 +1208,9 @@ private fun ThemeSwatchCard(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (selected) SolarOrange else Color.White.copy(alpha = 0.1f))
+                        .background(
+                            if (selected) p.accentPrimary else p.textMuted.copy(alpha = 0.28f)
+                        )
                 )
             }
         }
@@ -929,6 +1222,7 @@ fun TactileSegmentedOneHandedControl(
     selectedMode: OneHandedMode,
     onSelectMode: (OneHandedMode) -> Unit,
 ) {
+    val p = LocalStudioPalette.current
     val modes = OneHandedMode.entries
     val selectedIndex = modes.indexOf(selectedMode).coerceAtLeast(0)
 
@@ -940,15 +1234,19 @@ fun TactileSegmentedOneHandedControl(
                 fontSize = 10.sp,
                 letterSpacing = 1.1.sp,
             ),
-            color = TextMuted,
+            color = p.textMuted,
         )
 
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(RecessedSlot)
-                .border(1.dp, CarbonBorder, RoundedCornerShape(14.dp))
+                .background(p.recessedSlot)
+                .border(
+                    width = if (p.isEInk) 1.5.dp else 1.dp,
+                    color = p.borderPrimary,
+                    shape = RoundedCornerShape(14.dp),
+                )
                 .padding(4.dp),
         ) {
             val segmentWidth = maxWidth / modes.size
@@ -961,7 +1259,6 @@ fun TactileSegmentedOneHandedControl(
                 label = "segmentIndicator",
             )
 
-            // Sliding physical keycap pill inside recessed groove
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset)
@@ -969,15 +1266,19 @@ fun TactileSegmentedOneHandedControl(
                     .height(40.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFF212735), Color(0xFF151923))
-                        )
+                        if (p.isEInk) {
+                            SolidColor(EInkKeyInk)
+                        } else {
+                            Brush.verticalGradient(listOf(Color(0xFF212735), Color(0xFF151923)))
+                        }
                     )
                     .border(
-                        width = 1.dp,
-                        brush = Brush.linearGradient(
-                            listOf(SolarOrange, TitaniumWhite.copy(alpha = 0.55f))
-                        ),
+                        width = if (p.isEInk) 1.5.dp else 1.dp,
+                        brush = if (p.isEInk) {
+                            SolidColor(EInkInkBlack)
+                        } else {
+                            Brush.linearGradient(listOf(SolarOrange, TitaniumWhite.copy(alpha = 0.55f)))
+                        },
                         shape = RoundedCornerShape(10.dp),
                     ),
             )
@@ -1003,7 +1304,12 @@ fun TactileSegmentedOneHandedControl(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 letterSpacing = 0.8.sp,
                             ),
-                            color = if (isSelected) TitaniumWhite else TextSecondary,
+                            color = when {
+                                p.isEInk && isSelected -> EInkStoneSurface
+                                p.isEInk -> EInkInkBlack
+                                isSelected -> TitaniumWhite
+                                else -> p.textSecondary
+                            },
                         )
                     }
                 }
@@ -1021,6 +1327,7 @@ fun TactileHardwareSwitchTile(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val p = LocalStudioPalette.current
     val shape = RoundedCornerShape(16.dp)
     Surface(
         modifier = modifier
@@ -1033,10 +1340,16 @@ fun TactileHardwareSwitchTile(
             )
             .testTag(testTag),
         shape = shape,
-        color = RecessedSlot,
+        color = if (p.isEInk) p.cardSurface else p.recessedSlot,
         border = BorderStroke(
-            width = 1.dp,
-            color = if (checked) SolarOrange.copy(alpha = 0.42f) else CarbonBorder,
+            width = if (p.isEInk) 1.5.dp else 1.dp,
+            color = if (p.isEInk) {
+                p.borderPrimary
+            } else if (checked) {
+                SolarOrange.copy(alpha = 0.42f)
+            } else {
+                CarbonBorder
+            },
         ),
     ) {
         Column(
@@ -1056,7 +1369,7 @@ fun TactileHardwareSwitchTile(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp,
                     ),
-                    color = if (checked) SolarAmber else TextMuted,
+                    color = if (checked) p.accentPrimary else p.textMuted,
                 )
 
                 TactileSwitchGraphic(checked = checked)
@@ -1069,14 +1382,14 @@ fun TactileHardwareSwitchTile(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                     ),
-                    color = TextPrimary,
+                    color = p.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
-                    color = TextSecondary,
+                    color = p.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1087,6 +1400,7 @@ fun TactileHardwareSwitchTile(
 
 @Composable
 private fun TactileSwitchGraphic(checked: Boolean) {
+    val p = LocalStudioPalette.current
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 20.dp else 2.dp,
         animationSpec = spring(
@@ -1096,7 +1410,12 @@ private fun TactileSwitchGraphic(checked: Boolean) {
         label = "hardwareSwitchThumb",
     )
     val trackColor by animateColorAsState(
-        targetValue = if (checked) Color(0xFF281506) else Color(0xFF0C0E14),
+        targetValue = when {
+            p.isEInk && checked -> EInkKeyInk
+            p.isEInk -> p.recessedSlot
+            checked -> Color(0xFF281506)
+            else -> Color(0xFF0C0E14)
+        },
         label = "hardwareSwitchTrack",
     )
 
@@ -1107,8 +1426,14 @@ private fun TactileSwitchGraphic(checked: Boolean) {
             .clip(RoundedCornerShape(50))
             .background(trackColor)
             .border(
-                width = 1.dp,
-                color = if (checked) SolarOrange.copy(alpha = 0.75f) else CarbonBorder,
+                width = if (p.isEInk) 1.5.dp else 1.dp,
+                color = if (p.isEInk) {
+                    EInkInkBlack
+                } else if (checked) {
+                    SolarOrange.copy(alpha = 0.75f)
+                } else {
+                    CarbonBorder
+                },
                 shape = RoundedCornerShape(50),
             ),
         contentAlignment = Alignment.CenterStart,
@@ -1119,24 +1444,38 @@ private fun TactileSwitchGraphic(checked: Boolean) {
                 .size(16.dp)
                 .clip(CircleShape)
                 .background(
-                    if (checked) {
-                        Brush.linearGradient(listOf(TitaniumWhite, SolarAmber))
-                    } else {
-                        Brush.linearGradient(listOf(Color(0xFF3A4154), Color(0xFF232836)))
+                    when {
+                        p.isEInk && checked -> SolidColor(EInkStoneSurface)
+                        p.isEInk -> SolidColor(EInkInkBlack)
+                        checked -> Brush.linearGradient(listOf(TitaniumWhite, SolarAmber))
+                        else -> Brush.linearGradient(listOf(Color(0xFF3A4154), Color(0xFF232836)))
                     }
                 )
                 .border(
                     width = 0.8.dp,
-                    color = if (checked) SolarOrange else Color.White.copy(alpha = 0.14f),
+                    color = if (p.isEInk) {
+                        EInkInkBlack
+                    } else if (checked) {
+                        SolarOrange
+                    } else {
+                        Color.White.copy(alpha = 0.14f)
+                    },
                     shape = CircleShape,
                 ),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .size(4.dp)
+                    .size(4.5.dp)
                     .clip(CircleShape)
-                    .background(if (checked) SolarOrange else Color.White.copy(alpha = 0.3f))
+                    .background(
+                        when {
+                            p.isEInk && checked -> EInkSolarAmber
+                            p.isEInk -> EInkStoneSurface
+                            checked -> SolarOrange
+                            else -> Color.White.copy(alpha = 0.3f)
+                        }
+                    )
             )
         }
     }
@@ -1152,6 +1491,7 @@ fun PrecisionStudioSlider(
     testTag: String,
     onValueChange: (Float) -> Unit,
 ) {
+    val p = LocalStudioPalette.current
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
 
@@ -1168,20 +1508,23 @@ fun PrecisionStudioSlider(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = SolarAmber,
+                    tint = p.accentPrimary,
                     modifier = Modifier.size(17.dp),
                 )
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                    color = TextPrimary,
+                    color = p.textPrimary,
                 )
             }
 
             Surface(
-                color = RecessedSlot,
+                color = p.recessedSlot,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, SolarOrange.copy(alpha = 0.4f)),
+                border = BorderStroke(
+                    width = if (p.isEInk) 1.2.dp else 1.dp,
+                    color = if (p.isEInk) p.borderPrimary else SolarOrange.copy(alpha = 0.4f),
+                ),
             ) {
                 Text(
                     text = valueText,
@@ -1190,7 +1533,7 @@ fun PrecisionStudioSlider(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                     ),
-                    color = TitaniumWhite,
+                    color = p.textPrimary,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
@@ -1212,7 +1555,6 @@ fun PrecisionStudioSlider(
                 val trackHeight = 6.dp.toPx()
                 val trackRadius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
 
-                // Precision scale tick marks
                 val tickCount = 12
                 for (i in 0..tickCount) {
                     val tx = size.width * (i / tickCount.toFloat())
@@ -1220,9 +1562,9 @@ fun PrecisionStudioSlider(
                     val tickHalf = if (isMajor) 6.dp.toPx() else 3.5.dp.toPx()
                     drawLine(
                         color = if (i / tickCount.toFloat() <= fraction) {
-                            SolarAmber.copy(alpha = 0.45f)
+                            if (p.isEInk) EInkInkBlack else SolarAmber.copy(alpha = 0.45f)
                         } else {
-                            Color.White.copy(alpha = 0.10f)
+                            if (p.isEInk) EInkInkBlack.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.10f)
                         },
                         start = Offset(tx, trackCenterY - tickHalf),
                         end = Offset(tx, trackCenterY + tickHalf),
@@ -1230,63 +1572,100 @@ fun PrecisionStudioSlider(
                     )
                 }
 
-                // Recessed inactive track groove
+                // Inactive track
                 drawRoundRect(
-                    color = RecessedSlot,
+                    color = p.recessedSlot,
                     topLeft = Offset(0f, trackCenterY - trackHeight / 2f),
                     size = Size(size.width, trackHeight),
                     cornerRadius = trackRadius,
                 )
-
-                // Glowing Solar Orange -> Titanium White progress track
-                val activeWidth = (size.width * fraction).coerceAtLeast(trackHeight)
-                if (fraction > 0.01f) {
+                if (p.isEInk) {
                     drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                SolarOrange.copy(alpha = 0.25f),
-                                SolarAmber.copy(alpha = 0.30f),
-                            )
-                        ),
-                        topLeft = Offset(0f, trackCenterY - trackHeight),
-                        size = Size(activeWidth, trackHeight * 2f),
-                        cornerRadius = CornerRadius(trackHeight, trackHeight),
-                    )
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(SolarOrange, SolarAmber, TitaniumWhite)
-                        ),
+                        color = EInkInkBlack,
                         topLeft = Offset(0f, trackCenterY - trackHeight / 2f),
-                        size = Size(activeWidth, trackHeight),
+                        size = Size(size.width, trackHeight),
                         cornerRadius = trackRadius,
+                        style = Stroke(width = 1.dp.toPx()),
                     )
                 }
 
-                // Tactile brushed-metallic thumb knob
+                // Active track
+                val activeWidth = (size.width * fraction).coerceAtLeast(trackHeight)
+                if (fraction > 0.01f) {
+                    if (p.isEInk) {
+                        drawRoundRect(
+                            color = EInkInkBlack,
+                            topLeft = Offset(0f, trackCenterY - trackHeight / 2f),
+                            size = Size(activeWidth, trackHeight),
+                            cornerRadius = trackRadius,
+                        )
+                    } else {
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    SolarOrange.copy(alpha = 0.25f),
+                                    SolarAmber.copy(alpha = 0.30f),
+                                )
+                            ),
+                            topLeft = Offset(0f, trackCenterY - trackHeight),
+                            size = Size(activeWidth, trackHeight * 2f),
+                            cornerRadius = CornerRadius(trackHeight, trackHeight),
+                        )
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(SolarOrange, SolarAmber, TitaniumWhite)
+                            ),
+                            topLeft = Offset(0f, trackCenterY - trackHeight / 2f),
+                            size = Size(activeWidth, trackHeight),
+                            cornerRadius = trackRadius,
+                        )
+                    }
+                }
+
+                // Thumb knob
                 val thumbX = size.width * fraction
                 val thumbRadius = 9.5.dp.toPx()
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.65f),
-                    radius = thumbRadius + 2.dp.toPx(),
-                    center = Offset(thumbX, trackCenterY + 1.dp.toPx()),
-                )
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        listOf(TitaniumWhite, Color(0xFF8E97AD))
-                    ),
-                    radius = thumbRadius,
-                    center = Offset(thumbX, trackCenterY),
-                )
-                drawCircle(
-                    color = Color(0xFF151923),
-                    radius = thumbRadius - 2.dp.toPx(),
-                    center = Offset(thumbX, trackCenterY),
-                )
-                drawCircle(
-                    color = SolarOrange,
-                    radius = 2.8.dp.toPx(),
-                    center = Offset(thumbX, trackCenterY),
-                )
+                if (p.isEInk) {
+                    drawCircle(
+                        color = EInkStoneSurface,
+                        radius = thumbRadius,
+                        center = Offset(thumbX, trackCenterY),
+                    )
+                    drawCircle(
+                        color = EInkInkBlack,
+                        radius = thumbRadius,
+                        center = Offset(thumbX, trackCenterY),
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = EInkSolarAmber,
+                        radius = 3.dp.toPx(),
+                        center = Offset(thumbX, trackCenterY),
+                    )
+                } else {
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.65f),
+                        radius = thumbRadius + 2.dp.toPx(),
+                        center = Offset(thumbX, trackCenterY + 1.dp.toPx()),
+                    )
+                    drawCircle(
+                        brush = Brush.verticalGradient(
+                            listOf(TitaniumWhite, Color(0xFF8E97AD))
+                        ),
+                        radius = thumbRadius,
+                        center = Offset(thumbX, trackCenterY),
+                    )
+                    drawCircle(
+                        color = Color(0xFF151923),
+                        radius = thumbRadius - 2.dp.toPx(),
+                        center = Offset(thumbX, trackCenterY),
+                    )
+                    drawCircle(
+                        color = SolarOrange,
+                        radius = 2.8.dp.toPx(),
+                        center = Offset(thumbX, trackCenterY),
+                    )
+                }
             }
 
             Slider(
@@ -1304,6 +1683,144 @@ fun PrecisionStudioSlider(
                     inactiveTickColor = Color.Transparent,
                 ),
             )
+        }
+    }
+}
+
+@Composable
+fun GitHubUpdaterStudioCard(
+    updateState: UpdateUiState,
+    installedVersion: String,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
+) {
+    val p = LocalStudioPalette.current
+    CarbonGlassCard(cornerRadius = 18.dp) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = p.accentPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = stringResource(R.string.updater_section_title),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.1.sp,
+                            ),
+                            color = p.textMuted,
+                        )
+                        Text(
+                            text = "Installed v$installedVersion",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = p.textPrimary,
+                        )
+                    }
+                }
+
+                if (updateState.availableRelease != null) {
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenUpdateDialog)
+                            .testTag("view_available_update_chip"),
+                        color = if (p.isEInk) EInkKeyInk else SolarOrange.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.2.dp, p.accentPrimary),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NewReleases,
+                                contentDescription = "Open available update dialog",
+                                tint = p.accentPrimary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = updateState.availableRelease.tagName,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = if (p.isEInk) EInkStoneSurface else TitaniumWhite,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!updateState.statusText.isNullOrBlank()) {
+                Text(
+                    text = updateState.statusText,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                    color = if (updateState.errorMessage != null) p.accentPrimary else p.textSecondary,
+                )
+            }
+
+            OutlinedButton(
+                onClick = onCheckForUpdates,
+                enabled = !updateState.isChecking && !updateState.isDownloading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("check_updates_button"),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    width = if (p.isEInk) 1.5.dp else 1.dp,
+                    color = p.borderPrimary,
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = p.recessedSlot,
+                    contentColor = p.textPrimary,
+                ),
+            ) {
+                if (updateState.isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = p.accentPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.updater_checking),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = p.textPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = p.accentPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.updater_check_button),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = p.textPrimary,
+                    )
+                }
+            }
         }
     }
 }

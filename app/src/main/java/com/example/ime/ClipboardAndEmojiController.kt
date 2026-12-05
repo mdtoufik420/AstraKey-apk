@@ -14,6 +14,7 @@ import android.view.ViewConfiguration
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
 import com.example.R
+import com.example.prefs.DisplayMode
 import com.example.prefs.KeyboardPrefs
 import com.example.prefs.KeyboardSettings
 import kotlin.math.abs
@@ -346,13 +347,24 @@ class AstraUtilityPanelView @JvmOverloads constructor(
         if (w <= 0f || h <= 0f || mode == UtilityPanelMode.NONE) return
 
         clickItems.clear()
+        val isEInk = settings.displayMode == DisplayMode.E_INK_PAPER
         val accent = settings.rgbTheme.palette[0]
         val secondaryAccent = settings.rgbTheme.palette.last()
+
+        bgPaint.color = if (isEInk) 0xFFDFDBD2.toInt() else 0xFF06070B.toInt()
+        headerBgPaint.color = if (isEInk) 0xFFEFECE6.toInt() else 0xFF0B0D14.toInt()
+        titlePaint.color = if (isEInk) 0xFF141413.toInt() else 0xFFF2F6FF.toInt()
+        subTextPaint.color = if (isEInk) 0xFF4C4B47.toInt() else 0xFF8C97B5.toInt()
+        cardBorderPaint.strokeWidth = (if (isEInk) 1.5f else 1.1f) * density
 
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
         val headerH = 44f * density
         canvas.drawRect(0f, 0f, w, headerH, headerBgPaint)
+        if (isEInk) {
+            cardBorderPaint.color = 0xFF18181B.toInt()
+            canvas.drawLine(0f, headerH, w, headerH, cardBorderPaint)
+        }
 
         // Back-to-keyboard pill on left
         val backRect = RectF(8f * density, 7f * density, 78f * density, headerH - 7f * density)
@@ -472,9 +484,14 @@ class AstraUtilityPanelView @JvmOverloads constructor(
             val top = headerH + pad + idx * (itemH + gap) - scrollOffsetPx
             val cardRect = RectF(pad, top, w - pad, top + itemH)
             if (cardRect.bottom >= headerH && cardRect.top <= h) {
-                cardBgPaint.color = 0xFF0D0F14.toInt()
+                val isEInk = settings.displayMode == DisplayMode.E_INK_PAPER
+                cardBgPaint.color = if (isEInk) 0xFFF7F5F0.toInt() else 0xFF0D0F14.toInt()
                 canvas.drawRoundRect(cardRect, 10f * density, 10f * density, cardBgPaint)
-                cardBorderPaint.color = ColorUtils.setAlphaComponent(accent, if (idx == 0) 170 else 75)
+                cardBorderPaint.color = if (isEInk) {
+                    if (idx == 0) 0xFF18181B.toInt() else 0xFF4C4B47.toInt()
+                } else {
+                    ColorUtils.setAlphaComponent(accent, if (idx == 0) 170 else 75)
+                }
                 canvas.drawRoundRect(cardRect, 10f * density, 10f * density, cardBorderPaint)
 
                 val delSize = 32f * density
@@ -610,16 +627,25 @@ class AstraUtilityPanelView @JvmOverloads constructor(
         highlighted: Boolean,
         onClick: () -> Unit,
     ) {
-        cardBgPaint.color = if (highlighted) {
-            ColorUtils.setAlphaComponent(accent, 45)
+        val isEInk = settings.displayMode == DisplayMode.E_INK_PAPER
+        if (isEInk) {
+            cardBgPaint.color = if (highlighted) 0xFF18181B.toInt() else 0xFFF7F5F0.toInt()
+            canvas.drawRoundRect(rect, 9f * density, 9f * density, cardBgPaint)
+            cardBorderPaint.color = 0xFF18181B.toInt()
+            canvas.drawRoundRect(rect, 9f * density, 9f * density, cardBorderPaint)
+            btnTextPaint.color = if (highlighted) 0xFFF7F5F0.toInt() else 0xFF18181B.toInt()
         } else {
-            0xFF0D0F14.toInt()
-        }
-        canvas.drawRoundRect(rect, 9f * density, 9f * density, cardBgPaint)
-        cardBorderPaint.color = if (highlighted) accent else ColorUtils.setAlphaComponent(accent, 115)
-        canvas.drawRoundRect(rect, 9f * density, 9f * density, cardBorderPaint)
+            cardBgPaint.color = if (highlighted) {
+                ColorUtils.setAlphaComponent(accent, 45)
+            } else {
+                0xFF0D0F14.toInt()
+            }
+            canvas.drawRoundRect(rect, 9f * density, 9f * density, cardBgPaint)
+            cardBorderPaint.color = if (highlighted) accent else ColorUtils.setAlphaComponent(accent, 115)
+            canvas.drawRoundRect(rect, 9f * density, 9f * density, cardBorderPaint)
 
-        btnTextPaint.color = if (highlighted) Color.WHITE else 0xFFE2E8F8.toInt()
+            btnTextPaint.color = if (highlighted) Color.WHITE else 0xFFE2E8F8.toInt()
+        }
         val ty = rect.centerY() - (btnTextPaint.descent() + btnTextPaint.ascent()) * 0.5f
         canvas.drawText(label, rect.centerX(), ty, btnTextPaint)
 

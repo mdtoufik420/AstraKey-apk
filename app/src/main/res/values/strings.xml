@@ -45,4 +45,20 @@
     <string name="setting_key_popup">Key Preview</string>
     <string name="setting_key_popup_desc">Popup &amp; alt chars</string>
     <string name="setting_reset_defaults">Reset to Factory Defaults</string>
+
+    <string name="display_mode_title">DISPLAY APPEARANCE</string>
+    <string name="display_mode_sync_hint">Synced live with system keyboard</string>
+    <string name="display_mode_cosmic">Cosmic Dark RGB</string>
+    <string name="display_mode_eink">E-Ink Paper Day Mode</string>
+
+    <string name="updater_section_title">GITHUB RELEASE UPDATER</string>
+    <string name="updater_check_button">Check for Updates</string>
+    <string name="updater_checking">Checking GitHub…</string>
+    <string name="updater_up_to_date">Latest release installed</string>
+    <string name="updater_dialog_title">AstraKey Update Available</string>
+    <string name="updater_in_app_btn">Update Now (In-App)</string>
+    <string name="updater_browser_btn">Download on GitHub (Browser)</string>
+    <string name="updater_later_btn">Later</string>
+    <string name="updater_grant_install_btn">Allow App Installs</string>
+    <string name="updater_install_downloaded_btn">Install Downloaded APK</string>
 </resources>
