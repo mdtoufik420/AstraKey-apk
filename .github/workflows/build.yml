@@ -33,7 +33,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug -PversionCode=${{ github.run_number }} -PversionName=1.0.${{ github.run_number }}
 
       - name: Rename APK
         run: mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/AstraKey-v1.0.${{ github.run_number }}.apk
@@ -44,6 +44,6 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: AstraKey v1.0.${{ github.run_number }}
           body: |
-            🚀 **AstraKey RGB Mechanical Keyboard** সর্বশেষ বিল্ড।
-            - নিচের **Assets** সেকশন থেকে `.apk` ফাইলটি সরাসরি ডাউনলোড করে ফোনে ইনস্টল করুন।
+            AstraKey RGB Mechanical Keyboard সর্বশেষ বিল্ড।
+            - নিচের Assets সেকশন থেকে .apk ফাইলটি সরাসরি ডাউনলোড করে ফোনে ইনস্টল করুন।
           files: app/build/outputs/apk/debug/AstraKey-v1.0.${{ github.run_number }}.apk
