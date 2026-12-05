@@ -77,9 +77,7 @@ object GitHubReleaseUpdater {
             if (tagName.isEmpty()) return null
 
             val cleanVersion = normalizeVersionString(tagName)
-            val notes = (root["body"] as? String)?.trim()
-                ?.ifEmpty { "Bug fixes, stability improvements, and keyboard refinements." }
-                ?: "Bug fixes, stability improvements, and keyboard refinements."
+            val notes = formatReleaseNotes(root["body"] as? String)
             val htmlUrl = (root["html_url"] as? String)?.trim()
                 ?.ifEmpty { RELEASES_FALLBACK_URL }
                 ?: RELEASES_FALLBACK_URL
@@ -246,6 +244,24 @@ object GitHubReleaseUpdater {
 
     fun normalizeVersionString(version: String): String {
         return version.trim().removePrefix("v").removePrefix("V")
+    }
+
+    fun formatReleaseNotes(rawBody: String?): String {
+        val trimmed = rawBody?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            return "Bug fixes, stability improvements, and keyboard refinements."
+        }
+        return trimmed
+            .replace("\r\n", "\n")
+            .replace("**", "")
+            .replace("`", "")
+            .lines()
+            .joinToString("\n") { line ->
+                val noHeading = line.replace(Regex("^\\s*#{1,6}\\s+"), "")
+                noHeading.replace(Regex("^(\\s*)\\*\\s+"), "$1- ")
+            }
+            .trim()
+            .ifEmpty { "Bug fixes, stability improvements, and keyboard refinements." }
     }
 
     fun isRemoteVersionNewer(remoteTag: String, installedVersion: String): Boolean {

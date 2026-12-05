@@ -54,6 +54,7 @@ import com.example.ui.theme.MetallicHighlight
 import com.example.ui.theme.SolarAmber
 import com.example.ui.theme.SolarOrange
 import com.example.ui.theme.TitaniumWhite
+import com.example.updater.GitHubReleaseUpdater
 import com.example.updater.ReleaseInfo
 
 @Composable
@@ -122,6 +123,10 @@ fun ReleaseUpdateDialog(
                         }
                     }
 
+                    val currentVersion = GitHubReleaseUpdater.normalizeVersionString(BuildConfig.VERSION_NAME)
+                    val latestVersion = GitHubReleaseUpdater.normalizeVersionString(
+                        release.cleanVersion.ifBlank { release.tagName }
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = stringResource(R.string.updater_dialog_title),
@@ -129,7 +134,7 @@ fun ReleaseUpdateDialog(
                             color = p.textPrimary,
                         )
                         Text(
-                            text = "v${BuildConfig.VERSION_NAME}  →  ${release.tagName}",
+                            text = "Current: v${currentVersion}  •  Latest: v${latestVersion}",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 11.sp,
@@ -168,7 +173,7 @@ fun ReleaseUpdateDialog(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = release.releaseNotes,
+                            text = GitHubReleaseUpdater.formatReleaseNotes(release.releaseNotes),
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 13.sp,
                                 lineHeight = 19.sp,

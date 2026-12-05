@@ -139,26 +139,30 @@ class ExampleUnitTest {
 
         val sampleJson = """
             {
-              "tag_name": "v1.0.3",
-              "html_url": "https://github.com/mdtoufik420/AstraKey-apk/releases/tag/v1.0.3",
-              "body": "- Added E-Ink Paper Day Mode\n- Performance boost",
+              "tag_name": "v1.0.6",
+              "html_url": "https://github.com/mdtoufik420/AstraKey-apk/releases/tag/v1.0.6",
+              "body": "### **What's New**\n- **E-Ink Paper Day Mode**: Zero-glare mode\n* `MechanicalSoundEngine` audio fix",
               "assets": [
                 {
-                  "name": "AstraKey-v1.0.3.apk",
-                  "browser_download_url": "https://github.com/mdtoufik420/AstraKey-apk/releases/download/v1.0.3/AstraKey-v1.0.3.apk"
+                  "name": "AstraKey-v1.0.6.apk",
+                  "browser_download_url": "https://github.com/mdtoufik420/AstraKey-apk/releases/download/v1.0.6/AstraKey-v1.0.6.apk"
                 }
               ]
             }
         """.trimIndent()
         val parsed = GitHubReleaseUpdater.parseReleaseJson(sampleJson)
         assertNotNull(parsed)
-        assertEquals("v1.0.3", parsed?.tagName)
-        assertEquals("1.0.3", parsed?.cleanVersion)
-        assertEquals("AstraKey-v1.0.3.apk", parsed?.apkFileName)
+        assertEquals("v1.0.6", parsed?.tagName)
+        assertEquals("1.0.6", parsed?.cleanVersion)
+        assertEquals("AstraKey-v1.0.6.apk", parsed?.apkFileName)
         assertEquals(
-            "https://github.com/mdtoufik420/AstraKey-apk/releases/download/v1.0.3/AstraKey-v1.0.3.apk",
+            "https://github.com/mdtoufik420/AstraKey-apk/releases/download/v1.0.6/AstraKey-v1.0.6.apk",
             parsed?.apkDownloadUrl,
         )
+        assertFalse(parsed?.releaseNotes?.contains("**") == true)
+        assertFalse(parsed?.releaseNotes?.contains("`") == true)
+        assertTrue(parsed?.releaseNotes?.contains("E-Ink Paper Day Mode: Zero-glare mode") == true)
+        assertTrue(parsed?.releaseNotes?.contains("- MechanicalSoundEngine audio fix") == true)
     }
 
     @Test

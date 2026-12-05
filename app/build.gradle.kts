@@ -13,11 +13,14 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
+    val ciVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull() ?: 6
+    val ciVersionName = project.findProperty("versionName")?.toString() ?: "1.0.6"
+
     applicationId = "com.aistudio.rgbkeyboard.xkrmqz"
     minSdk = 26
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.0.3"
+    versionCode = ciVersionCode
+    versionName = ciVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
