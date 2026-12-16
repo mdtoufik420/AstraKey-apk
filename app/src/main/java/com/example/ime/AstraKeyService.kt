@@ -48,14 +48,23 @@ class AstraKeyService :
     private var settings: KeyboardSettings = KeyboardSettings()
 
     private val englishWordBuffer = StringBuilder()
+    private val probhatWordBuffer = StringBuilder()
+    private var lastCommittedWord: String = ""
     private var lastSpaceTapTimeMs: Long = 0L
     private var isCursorSelectionLocked: Boolean = false
 
-    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        val prevMode = settings.languageMode
         settings = KeyboardPrefs.load(this)
         keyboardView?.applySettings(settings)
         emojiPanelView?.updateSettings(settings)
         utilityPanelView?.updateSettings(settings)
+        if (key == KeyboardPrefs.KEY_LANGUAGE_MODE && settings.languageMode != prevMode) {
+            avroEngine.clear()
+            englishWordBuffer.setLength(0)
+            probhatWordBuffer.setLength(0)
+            refreshCandidateStrip(settings.languageMode)
+        }
     }
 
     override fun onCreate() {
@@ -81,7 +90,7 @@ class AstraKeyService :
             listener = this@AstraKeyService
             applySettings(settings)
             setEnterActionLabel(resolveEnterLabel(currentInputEditorInfo))
-            setCandidates(emptyList())
+            setCandidatePills(CandidatePredictor.preTypingPills(settings.languageMode, lastCommittedWord))
         }
 
         val emojiView = EmojiPanelView(this).apply {
@@ -131,6 +140,8 @@ class AstraKeyService :
         super.onStartInputView(info, restarting)
         avroEngine.clear()
         englishWordBuffer.setLength(0)
+        probhatWordBuffer.setLength(0)
+        lastCommittedWord = extractLastCommittedWordBeforeCursor()
         closeUtilityPanel()
         settings = KeyboardPrefs.load(this)
         utilityController.captureCurrentPrimaryClip()
@@ -138,8 +149,8 @@ class AstraKeyService :
         keyboardView?.apply {
             applySettings(settings)
             setEnterActionLabel(resolveEnterLabel(info))
-            setCandidates(emptyList())
         }
+        refreshCandidateStrip(keyboardView?.getActiveLanguageMode() ?: settings.languageMode)
         emojiPanelView?.updateSettings(settings)
         utilityPanelView?.updateSettings(settings)
         updateAutoCapitalization()
@@ -148,6 +159,8 @@ class AstraKeyService :
     override fun onFinishInputView(finishingInput: Boolean) {
         commitPendingAvro(appendSpace = false)
         englishWordBuffer.setLength(0)
+        probhatWordBuffer.setLength(0)
+        lastCommittedWord = ""
         closeUtilityPanel()
         super.onFinishInputView(finishingInput)
     }
@@ -164,7 +177,10 @@ class AstraKeyService :
         if (keyboardView?.getActiveLanguageMode() != mode) {
             commitPendingAvro(appendSpace = false)
             englishWordBuffer.setLength(0)
+            probhatWordBuffer.setLength(0)
+            lastCommittedWord = ""
             keyboardView?.setLanguageMode(mode, triggerSweep = true, direction = 1)
+            refreshCandidateStrip(mode)
         }
     }
 
@@ -180,7 +196,7 @@ class AstraKeyService :
             if (isAvroPhoneticChar(ch)) {
                 avroEngine.appendChar(ch)
                 ic.setComposingText(avroEngine.bestTransliteration(), 1)
-                keyboardView?.setCandidates(avroEngine.getCandidates())
+                refreshCandidateStrip(mode)
                 return
             } else {
                 commitPendingAvro(appendSpace = false)
@@ -190,6 +206,10 @@ class AstraKeyService :
                     else -> outputText
                 }
                 ic.commitText(mappedPunct, 1)
+                if (mappedPunct == "।" || mappedPunct == "." || mappedPunct == "!" || mappedPunct == "?") {
+                    lastCommittedWord = ""
+                }
+                refreshCandidateStrip(mode)
                 updateAutoCapitalization()
                 return
             }
@@ -198,15 +218,43 @@ class AstraKeyService :
         commitPendingAvro(appendSpace = false)
         ic.commitText(outputText, 1)
 
-        if (mode == KeyboardLanguageMode.ENGLISH_QWERTY) {
-            if (outputText.length == 1 && outputText[0].isLetter()) {
-                englishWordBuffer.append(outputText[0])
-                keyboardView?.setCandidates(EnglishWordSuggester.suggest(englishWordBuffer.toString()))
-            } else {
-                englishWordBuffer.setLength(0)
-                keyboardView?.setCandidates(emptyList())
+        when (mode) {
+            KeyboardLanguageMode.ENGLISH_QWERTY -> {
+                if (outputText.length == 1 && (outputText[0].isLetter() || (outputText[0] == '\'' && englishWordBuffer.isNotEmpty()))) {
+                    englishWordBuffer.append(outputText[0])
+                } else {
+                    if (englishWordBuffer.isNotEmpty()) {
+                        lastCommittedWord = englishWordBuffer.toString()
+                        englishWordBuffer.setLength(0)
+                    }
+                    if (outputText.any { it == '.' || it == '!' || it == '?' }) {
+                        lastCommittedWord = ""
+                    }
+                }
+                refreshCandidateStrip(mode)
+                updateAutoCapitalization()
             }
-            updateAutoCapitalization()
+            KeyboardLanguageMode.BANGLA_PROBHAT -> {
+                if (outputText.isNotEmpty() && outputText.all { isBanglaWordChar(it) }) {
+                    probhatWordBuffer.append(outputText)
+                } else {
+                    if (probhatWordBuffer.isNotEmpty()) {
+                        lastCommittedWord = probhatWordBuffer.toString()
+                        probhatWordBuffer.setLength(0)
+                    }
+                    if (outputText.any { it == '.' || it == '।' || it == '!' || it == '?' }) {
+                        lastCommittedWord = ""
+                    }
+                }
+                refreshCandidateStrip(mode)
+            }
+            KeyboardLanguageMode.BANGLA_AVRO -> {
+                if (outputText.any { it == '.' || it == '।' || it == '!' || it == '?' }) {
+                    lastCommittedWord = ""
+                }
+                refreshCandidateStrip(mode)
+                updateAutoCapitalization()
+            }
         }
     }
 
@@ -216,8 +264,21 @@ class AstraKeyService :
 
         if (avroEngine.isComposing) {
             commitPendingAvro(appendSpace = true)
+            englishWordBuffer.setLength(0)
+            probhatWordBuffer.setLength(0)
+            refreshCandidateStrip(mode)
             lastSpaceTapTimeMs = now
+            updateAutoCapitalization()
             return
+        }
+
+        if (englishWordBuffer.isNotEmpty()) {
+            lastCommittedWord = englishWordBuffer.toString()
+            englishWordBuffer.setLength(0)
+        }
+        if (probhatWordBuffer.isNotEmpty()) {
+            lastCommittedWord = probhatWordBuffer.toString()
+            probhatWordBuffer.setLength(0)
         }
 
         // Double-space period: convert "<non-space> " + Space -> "<non-space>. " (or "। " in Bangla)
@@ -227,17 +288,17 @@ class AstraKeyService :
                 val terminator = if (mode == KeyboardLanguageMode.ENGLISH_QWERTY) ". " else "। "
                 ic.deleteSurroundingText(1, 0)
                 ic.commitText(terminator, 1)
-                englishWordBuffer.setLength(0)
-                keyboardView?.setCandidates(emptyList())
+                lastCommittedWord = ""
+                refreshCandidateStrip(mode)
                 lastSpaceTapTimeMs = 0L
                 updateAutoCapitalization()
                 return
             }
         }
 
-        englishWordBuffer.setLength(0)
-        keyboardView?.setCandidates(emptyList())
+        // Never commit pre-typing starter suggestions on empty-buffer Space tap; insert normal space and show predictions
         ic.commitText(" ", 1)
+        refreshCandidateStrip(mode)
         lastSpaceTapTimeMs = now
         updateAutoCapitalization()
     }
@@ -251,11 +312,10 @@ class AstraKeyService :
             if (updated.isEmpty()) {
                 ic.commitText("", 1)
                 ic.finishComposingText()
-                keyboardView?.setCandidates(emptyList())
             } else {
                 ic.setComposingText(updated, 1)
-                keyboardView?.setCandidates(avroEngine.getCandidates())
             }
+            refreshCandidateStrip(mode)
             return
         }
 
@@ -263,19 +323,25 @@ class AstraKeyService :
         if (!TextUtils.isEmpty(selected)) {
             ic.commitText("", 1)
             englishWordBuffer.setLength(0)
-            keyboardView?.setCandidates(emptyList())
+            probhatWordBuffer.setLength(0)
+            lastCommittedWord = ""
+            refreshCandidateStrip(mode)
             updateAutoCapitalization()
             return
         }
 
         if (englishWordBuffer.isNotEmpty()) {
             englishWordBuffer.deleteCharAt(englishWordBuffer.length - 1)
-            keyboardView?.setCandidates(EnglishWordSuggester.suggest(englishWordBuffer.toString()))
+        } else if (probhatWordBuffer.isNotEmpty()) {
+            probhatWordBuffer.deleteCharAt(probhatWordBuffer.length - 1)
+        } else {
+            lastCommittedWord = ""
         }
 
         val before = ic.getTextBeforeCursor(2, 0)
         if (before.isNullOrEmpty()) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            refreshCandidateStrip(mode)
             updateAutoCapitalization()
             return
         }
@@ -286,6 +352,7 @@ class AstraKeyService :
             1
         }
         ic.deleteSurroundingText(deleteCount, 0)
+        refreshCandidateStrip(mode)
         updateAutoCapitalization()
     }
 
@@ -295,7 +362,9 @@ class AstraKeyService :
             commitPendingAvro(appendSpace = false)
         }
         englishWordBuffer.setLength(0)
-        keyboardView?.setCandidates(emptyList())
+        probhatWordBuffer.setLength(0)
+        lastCommittedWord = ""
+        refreshCandidateStrip(mode)
 
         val info = currentInputEditorInfo
         if (info != null) {
@@ -313,25 +382,38 @@ class AstraKeyService :
 
     override fun onCandidateSelected(candidate: String) {
         val ic = currentInputConnection ?: return
-        if (avroEngine.isComposing) {
-            ic.commitText("$candidate ", 1)
-            avroEngine.clear()
-        } else if (englishWordBuffer.isNotEmpty()) {
-            ic.deleteSurroundingText(englishWordBuffer.length, 0)
-            ic.commitText("$candidate ", 1)
-            englishWordBuffer.setLength(0)
-        } else {
-            ic.commitText("$candidate ", 1)
+        val mode = activeMode()
+        when {
+            avroEngine.isComposing -> {
+                ic.commitText("$candidate ", 1)
+                avroEngine.clear()
+            }
+            englishWordBuffer.isNotEmpty() -> {
+                ic.deleteSurroundingText(englishWordBuffer.length, 0)
+                ic.commitText("$candidate ", 1)
+                englishWordBuffer.setLength(0)
+            }
+            probhatWordBuffer.isNotEmpty() -> {
+                ic.deleteSurroundingText(probhatWordBuffer.length, 0)
+                ic.commitText("$candidate ", 1)
+                probhatWordBuffer.setLength(0)
+            }
+            else -> {
+                ic.commitText("$candidate ", 1)
+            }
         }
-        keyboardView?.setCandidates(emptyList())
+        lastCommittedWord = candidate.trim()
+        refreshCandidateStrip(mode)
         updateAutoCapitalization()
     }
 
     override fun onLanguageModeChanged(newMode: KeyboardLanguageMode) {
         commitPendingAvro(appendSpace = false)
         englishWordBuffer.setLength(0)
-        keyboardView?.setCandidates(emptyList())
+        probhatWordBuffer.setLength(0)
+        lastCommittedWord = ""
         settings = settings.copy(languageMode = newMode)
+        refreshCandidateStrip(newMode)
         updateAutoCapitalization()
     }
 
@@ -522,17 +604,45 @@ class AstraKeyService :
         keyboardView?.visibility = View.VISIBLE
     }
 
+    private fun activeMode(): KeyboardLanguageMode =
+        keyboardView?.getActiveLanguageMode() ?: settings.languageMode
+
+    private fun refreshCandidateStrip(mode: KeyboardLanguageMode = activeMode()) {
+        val pills = when {
+            mode == KeyboardLanguageMode.BANGLA_AVRO && avroEngine.isComposing ->
+                avroEngine.getCandidatePills()
+            mode == KeyboardLanguageMode.ENGLISH_QWERTY && englishWordBuffer.isNotEmpty() ->
+                EnglishWordSuggester.suggestPills(englishWordBuffer.toString())
+            mode == KeyboardLanguageMode.BANGLA_PROBHAT && probhatWordBuffer.isNotEmpty() ->
+                CandidatePredictor.probhatTypingPills(probhatWordBuffer.toString(), lastCommittedWord)
+            else ->
+                CandidatePredictor.preTypingPills(mode, lastCommittedWord)
+        }
+        keyboardView?.setCandidatePills(pills)
+    }
+
+    private fun extractLastCommittedWordBeforeCursor(): String {
+        val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString() ?: return ""
+        if (before.isEmpty() || before.endsWith('\n')) return ""
+        if (!before.last().isWhitespace()) return ""
+        val trimmed = before.trimEnd()
+        if (trimmed.isEmpty()) return ""
+        val lastToken = trimmed.substringAfterLast(' ').substringAfterLast('\n')
+        if (lastToken.endsWith('.') || lastToken.endsWith('।')) return ""
+        return lastToken
+    }
+
     private fun commitPendingAvro(appendSpace: Boolean) {
         val ic = currentInputConnection ?: return
         if (avroEngine.isComposing) {
             val word = avroEngine.bestTransliteration()
             if (word.isNotEmpty()) {
                 ic.commitText(if (appendSpace) "$word " else word, 1)
+                lastCommittedWord = word
             } else {
                 ic.finishComposingText()
             }
             avroEngine.clear()
-            keyboardView?.setCandidates(emptyList())
         }
     }
 
@@ -565,6 +675,10 @@ class AstraKeyService :
 
     private fun isAvroPhoneticChar(ch: Char): Boolean {
         return ch in 'a'..'z' || ch in 'A'..'Z' || ch == '^' || ch == ':' || ch == '`'
+    }
+
+    private fun isBanglaWordChar(ch: Char): Boolean {
+        return (ch in '\u0980'..'\u09E5') || (ch in '\u09F0'..'\u09FB')
     }
 
     private fun resolveEnterLabel(info: EditorInfo?): String {

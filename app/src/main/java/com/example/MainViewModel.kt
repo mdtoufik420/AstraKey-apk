@@ -10,6 +10,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ime.AstraKeyService
 import com.example.ime.AvroPhoneticEngine
+import com.example.ime.CandidatePill
+import com.example.ime.CandidatePredictor
 import com.example.ime.ClipboardAndEmojiController
 import com.example.ime.EnglishWordSuggester
 import com.example.ime.UtilityPanelMode
@@ -49,7 +51,7 @@ data class CompanionUiState(
     val isImeSelected: Boolean = false,
     val committedText: String = "",
     val composingText: String = "",
-    val suggestions: List<String> = emptyList(),
+    val candidatePills: List<CandidatePill> = emptyList(),
     val activeUtilityPanel: UtilityPanelMode = UtilityPanelMode.NONE,
     val updateState: UpdateUiState = UpdateUiState(),
 ) {
@@ -62,10 +64,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext: Context = application.applicationContext
     private val previewAvroEngine = AvroPhoneticEngine()
     private val previewEnglishBuffer = StringBuilder()
+    private val previewProbhatBuffer = StringBuilder()
+    private var lastCommittedWord: String = ""
     val utilityController = ClipboardAndEmojiController(appContext)
 
+    private val initialSettings = KeyboardPrefs.load(appContext)
     private val _uiState = MutableStateFlow(
-        CompanionUiState(settings = KeyboardPrefs.load(appContext))
+        CompanionUiState(
+            settings = initialSettings,
+            candidatePills = CandidatePredictor.preTypingPills(initialSettings.languageMode, ""),
+        )
     )
     val uiState: StateFlow<CompanionUiState> = _uiState.asStateFlow()
 
@@ -75,7 +83,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         val latest = KeyboardPrefs.load(appContext)
         _uiState.update { current ->
-            if (current.settings == latest) current else current.copy(settings = latest)
+            if (current.settings == latest) {
+                current
+            } else if (current.settings.languageMode != latest.languageMode) {
+                previewAvroEngine.clear()
+                previewEnglishBuffer.setLength(0)
+                previewProbhatBuffer.setLength(0)
+                lastCommittedWord = ""
+                current.copy(
+                    settings = latest,
+                    composingText = "",
+                    candidatePills = CandidatePredictor.preTypingPills(latest.languageMode, ""),
+                )
+            } else {
+                current.copy(settings = latest)
+            }
         }
     }
 
@@ -130,11 +152,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateTestText(value: String) {
         previewAvroEngine.clear()
         previewEnglishBuffer.setLength(0)
+        previewProbhatBuffer.setLength(0)
+        lastCommittedWord = ""
         _uiState.update {
             it.copy(
                 committedText = value,
                 composingText = "",
-                suggestions = emptyList(),
+                candidatePills = CandidatePredictor.preTypingPills(it.settings.languageMode, ""),
             )
         }
     }
@@ -142,11 +166,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearTestText() {
         previewAvroEngine.clear()
         previewEnglishBuffer.setLength(0)
+        previewProbhatBuffer.setLength(0)
+        lastCommittedWord = ""
         _uiState.update {
             it.copy(
                 committedText = "",
                 composingText = "",
-                suggestions = emptyList(),
+                candidatePills = CandidatePredictor.preTypingPills(it.settings.languageMode, ""),
             )
         }
     }
@@ -159,7 +185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         composingText = previewAvroEngine.bestTransliteration(),
-                        suggestions = previewAvroEngine.getCandidates(),
+                        candidatePills = previewAvroEngine.getCandidatePills(),
                     )
                 }
                 return
@@ -169,65 +195,106 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 '$' -> "৳"
                 else -> outputText
             }
-            commitPendingAndAppend(mapped)
+            commitPendingAndAppend(mapped, mode)
             return
         }
 
-        commitPendingAndAppend(outputText)
-        if (mode == KeyboardLanguageMode.ENGLISH_QWERTY) {
-            if (outputText.length == 1 && outputText[0].isLetter()) {
-                previewEnglishBuffer.append(outputText[0])
-                _uiState.update {
-                    it.copy(suggestions = EnglishWordSuggester.suggest(previewEnglishBuffer.toString()))
+        commitPendingAndAppend(outputText, mode)
+        when (mode) {
+            KeyboardLanguageMode.ENGLISH_QWERTY -> {
+                if (outputText.length == 1 && (outputText[0].isLetter() || (outputText[0] == '\'' && previewEnglishBuffer.isNotEmpty()))) {
+                    previewEnglishBuffer.append(outputText[0])
+                } else {
+                    if (previewEnglishBuffer.isNotEmpty()) {
+                        lastCommittedWord = previewEnglishBuffer.toString()
+                        previewEnglishBuffer.setLength(0)
+                    }
+                    if (outputText.any { it == '.' || it == '!' || it == '?' }) {
+                        lastCommittedWord = ""
+                    }
                 }
-            } else {
-                previewEnglishBuffer.setLength(0)
-                _uiState.update { it.copy(suggestions = emptyList()) }
+                _uiState.update { it.copy(candidatePills = computePreviewPills(mode)) }
+            }
+            KeyboardLanguageMode.BANGLA_PROBHAT -> {
+                if (outputText.isNotEmpty() && outputText.all { isBanglaWordChar(it) }) {
+                    previewProbhatBuffer.append(outputText)
+                } else {
+                    if (previewProbhatBuffer.isNotEmpty()) {
+                        lastCommittedWord = previewProbhatBuffer.toString()
+                        previewProbhatBuffer.setLength(0)
+                    }
+                    if (outputText.any { it == '.' || it == '।' || it == '!' || it == '?' }) {
+                        lastCommittedWord = ""
+                    }
+                }
+                _uiState.update { it.copy(candidatePills = computePreviewPills(mode)) }
+            }
+            KeyboardLanguageMode.BANGLA_AVRO -> {
+                if (outputText.any { it == '.' || it == '।' || it == '!' || it == '?' }) {
+                    lastCommittedWord = ""
+                }
+                _uiState.update { it.copy(candidatePills = computePreviewPills(mode)) }
             }
         }
     }
 
     fun onPreviewSpace() {
-        previewEnglishBuffer.setLength(0)
+        val mode = _uiState.value.settings.languageMode
         if (previewAvroEngine.isComposing) {
             val word = previewAvroEngine.bestTransliteration()
             previewAvroEngine.clear()
+            previewEnglishBuffer.setLength(0)
+            previewProbhatBuffer.setLength(0)
+            if (word.isNotEmpty()) lastCommittedWord = word
             _uiState.update {
                 it.copy(
                     committedText = it.committedText + word + " ",
                     composingText = "",
-                    suggestions = emptyList(),
+                    candidatePills = computePreviewPills(it.settings.languageMode),
                 )
             }
         } else {
+            if (previewEnglishBuffer.isNotEmpty()) {
+                lastCommittedWord = previewEnglishBuffer.toString()
+                previewEnglishBuffer.setLength(0)
+            }
+            if (previewProbhatBuffer.isNotEmpty()) {
+                lastCommittedWord = previewProbhatBuffer.toString()
+                previewProbhatBuffer.setLength(0)
+            }
             _uiState.update {
                 it.copy(
                     committedText = it.committedText + " ",
-                    suggestions = emptyList(),
+                    candidatePills = computePreviewPills(mode),
                 )
             }
         }
     }
 
     fun onPreviewBackspace() {
+        val mode = _uiState.value.settings.languageMode
         if (previewAvroEngine.isComposing) {
             previewAvroEngine.backspace()
             val updated = previewAvroEngine.bestTransliteration()
             _uiState.update {
                 it.copy(
                     composingText = updated,
-                    suggestions = if (updated.isEmpty()) emptyList() else previewAvroEngine.getCandidates(),
+                    candidatePills = computePreviewPills(KeyboardLanguageMode.BANGLA_AVRO),
                 )
             }
         } else {
             if (previewEnglishBuffer.isNotEmpty()) {
                 previewEnglishBuffer.deleteCharAt(previewEnglishBuffer.length - 1)
+            } else if (previewProbhatBuffer.isNotEmpty()) {
+                previewProbhatBuffer.deleteCharAt(previewProbhatBuffer.length - 1)
+            } else {
+                lastCommittedWord = ""
             }
             _uiState.update {
                 val updatedCommitted = if (it.committedText.isEmpty()) "" else it.committedText.dropLast(1)
                 it.copy(
                     committedText = updatedCommitted,
-                    suggestions = EnglishWordSuggester.suggest(previewEnglishBuffer.toString()),
+                    candidatePills = computePreviewPills(mode),
                 )
             }
         }
@@ -235,34 +302,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onPreviewEnter() {
         previewEnglishBuffer.setLength(0)
-        commitPendingAndAppend("\n")
+        previewProbhatBuffer.setLength(0)
+        val mode = _uiState.value.settings.languageMode
+        commitPendingAndAppend("\n", mode)
+        lastCommittedWord = ""
+        _uiState.update { it.copy(candidatePills = computePreviewPills(it.settings.languageMode)) }
     }
 
     fun onPreviewCandidateSelected(candidate: String) {
-        if (previewAvroEngine.isComposing) {
-            previewAvroEngine.clear()
-            _uiState.update {
-                it.copy(
-                    committedText = it.committedText + candidate + " ",
-                    composingText = "",
-                    suggestions = emptyList(),
-                )
+        val mode = _uiState.value.settings.languageMode
+        when {
+            previewAvroEngine.isComposing -> {
+                previewAvroEngine.clear()
+                lastCommittedWord = candidate.trim()
+                _uiState.update {
+                    it.copy(
+                        committedText = it.committedText + candidate + " ",
+                        composingText = "",
+                        candidatePills = computePreviewPills(mode),
+                    )
+                }
             }
-        } else if (previewEnglishBuffer.isNotEmpty()) {
-            val len = previewEnglishBuffer.length
-            previewEnglishBuffer.setLength(0)
-            _uiState.update {
-                val trimmed = if (it.committedText.length >= len) it.committedText.dropLast(len) else it.committedText
-                it.copy(
-                    committedText = trimmed + candidate + " ",
-                    suggestions = emptyList(),
-                )
+            previewEnglishBuffer.isNotEmpty() -> {
+                val len = previewEnglishBuffer.length
+                previewEnglishBuffer.setLength(0)
+                lastCommittedWord = candidate.trim()
+                _uiState.update {
+                    val trimmed = if (it.committedText.length >= len) it.committedText.dropLast(len) else it.committedText
+                    it.copy(
+                        committedText = trimmed + candidate + " ",
+                        candidatePills = computePreviewPills(mode),
+                    )
+                }
+            }
+            previewProbhatBuffer.isNotEmpty() -> {
+                val len = previewProbhatBuffer.length
+                previewProbhatBuffer.setLength(0)
+                lastCommittedWord = candidate.trim()
+                _uiState.update {
+                    val trimmed = if (it.committedText.length >= len) it.committedText.dropLast(len) else it.committedText
+                    it.copy(
+                        committedText = trimmed + candidate + " ",
+                        candidatePills = computePreviewPills(mode),
+                    )
+                }
+            }
+            else -> {
+                lastCommittedWord = candidate.trim()
+                _uiState.update {
+                    it.copy(
+                        committedText = it.committedText + candidate + " ",
+                        candidatePills = computePreviewPills(mode),
+                    )
+                }
             }
         }
     }
 
     fun onPreviewLanguageChanged(newMode: KeyboardLanguageMode) {
         previewEnglishBuffer.setLength(0)
+        previewProbhatBuffer.setLength(0)
+        lastCommittedWord = ""
         if (previewAvroEngine.isComposing) {
             val word = previewAvroEngine.bestTransliteration()
             previewAvroEngine.clear()
@@ -270,14 +370,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     committedText = it.committedText + word,
                     composingText = "",
-                    suggestions = emptyList(),
+                    candidatePills = CandidatePredictor.preTypingPills(newMode, ""),
                     settings = it.settings.copy(languageMode = newMode),
                 )
             }
         } else {
             _uiState.update {
                 it.copy(
-                    suggestions = emptyList(),
+                    candidatePills = CandidatePredictor.preTypingPills(newMode, ""),
                     settings = it.settings.copy(languageMode = newMode),
                 )
             }
@@ -297,27 +397,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onPreviewEmojiSelected(emoji: String) {
-        commitPendingAndAppend(emoji)
+        commitPendingAndAppend(emoji, _uiState.value.settings.languageMode)
     }
 
     fun onPreviewClipboardPaste(text: String) {
-        commitPendingAndAppend(text)
+        commitPendingAndAppend(text, _uiState.value.settings.languageMode)
         closeUtilityPanel()
     }
 
-    private fun commitPendingAndAppend(suffix: String) {
+    private fun computePreviewPills(mode: KeyboardLanguageMode): List<CandidatePill> {
+        return when {
+            mode == KeyboardLanguageMode.BANGLA_AVRO && previewAvroEngine.isComposing ->
+                previewAvroEngine.getCandidatePills()
+            mode == KeyboardLanguageMode.ENGLISH_QWERTY && previewEnglishBuffer.isNotEmpty() ->
+                EnglishWordSuggester.suggestPills(previewEnglishBuffer.toString())
+            mode == KeyboardLanguageMode.BANGLA_PROBHAT && previewProbhatBuffer.isNotEmpty() ->
+                CandidatePredictor.probhatTypingPills(previewProbhatBuffer.toString(), lastCommittedWord)
+            else ->
+                CandidatePredictor.preTypingPills(mode, lastCommittedWord)
+        }
+    }
+
+    private fun isBanglaWordChar(ch: Char): Boolean {
+        return (ch in '\u0980'..'\u09E5') || (ch in '\u09F0'..'\u09FB')
+    }
+
+    private fun commitPendingAndAppend(
+        suffix: String,
+        mode: KeyboardLanguageMode = _uiState.value.settings.languageMode,
+    ) {
         val pending = if (previewAvroEngine.isComposing) {
             val w = previewAvroEngine.bestTransliteration()
             previewAvroEngine.clear()
+            if (w.isNotEmpty()) lastCommittedWord = w
             w
         } else {
             ""
+        }
+        if (suffix.any { it == '.' || it == '।' || it == '!' || it == '?' }) {
+            lastCommittedWord = ""
         }
         _uiState.update {
             it.copy(
                 committedText = it.committedText + pending + suffix,
                 composingText = "",
-                suggestions = emptyList(),
+                candidatePills = computePreviewPills(mode),
             )
         }
     }
@@ -397,12 +521,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resetDefaults() {
         previewAvroEngine.clear()
         previewEnglishBuffer.setLength(0)
+        previewProbhatBuffer.setLength(0)
+        lastCommittedWord = ""
         val defaults = KeyboardPrefs.reset(appContext)
         _uiState.update {
             it.copy(
                 settings = defaults,
                 composingText = "",
-                suggestions = emptyList(),
+                candidatePills = CandidatePredictor.preTypingPills(defaults.languageMode, ""),
             )
         }
     }

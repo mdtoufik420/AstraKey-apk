@@ -101,9 +101,8 @@ class AstraKeyboardView @JvmOverloads constructor(
     )
 
     private data class CandidateChipBounds(
-        val text: String,
+        val pill: CandidatePill,
         val rect: RectF,
-        val isPrimary: Boolean,
     )
 
     private data class PointerState(
@@ -115,8 +114,10 @@ class AstraKeyboardView @JvmOverloads constructor(
         var lastY: Float,
         var swipeAnchorX: Float = downX,
         var longPressAnchorX: Float = downX,
+        var stripLastX: Float = downX,
         var altSlideActivated: Boolean = false,
         var didSwipeSwitch: Boolean = false,
+        var didStripScroll: Boolean = false,
         var longPressTriggered: Boolean = false,
         var startedInStrip: Boolean = false,
         var isSelectingAltChars: Boolean = false,
@@ -130,7 +131,11 @@ class AstraKeyboardView @JvmOverloads constructor(
     private var currentLayer: KeyboardLayer = KeyboardLayer.PRIMARY
     private var shiftState: ShiftState = ShiftState.OFF
     private var enterLabel: String = "↵"
-    private var candidates: List<String> = emptyList()
+    private var candidatePills: List<CandidatePill> = emptyList()
+    private var candidateScrollX: Float = 0f
+    private var maxCandidateScrollX: Float = 0f
+    private var stripViewportLeft: Float = 0f
+    private var stripViewportRight: Float = 0f
     private var forceShowToolbar: Boolean = false
 
     private val keyBoundsList = mutableListOf<KeyBounds>()
@@ -468,8 +473,18 @@ class AstraKeyboardView @JvmOverloads constructor(
     }
 
     fun setCandidates(newCandidates: List<String>) {
-        candidates = newCandidates
-        if (newCandidates.isNotEmpty()) {
+        setCandidatePills(
+            newCandidates.mapIndexed { idx, word ->
+                CandidatePill(text = word, isPrimary = idx == 0, isRawBuffer = false, commitText = word)
+            }
+        )
+    }
+
+    fun setCandidatePills(newPills: List<CandidatePill>) {
+        if (newPills == candidatePills) return
+        candidatePills = newPills
+        candidateScrollX = 0f
+        if (newPills.isNotEmpty()) {
             forceShowToolbar = false
         }
         rebuildCandidateStripBounds()
@@ -865,29 +880,43 @@ class AstraKeyboardView @JvmOverloads constructor(
     private fun drawUtilityToolbarAndSuggestions(canvas: Canvas, w: Float) {
         stripActions.clear()
         candidateChips.clear()
-        stripBgPaint.color = if (isEInk) EINK_STRIP_BG else 0xFF090B10.toInt()
+        stripBgPaint.color = if (isEInk) EINK_KEYCAP else 0xFF0B0D12.toInt()
         canvas.drawRect(0f, 0f, w, candidateStripHeightPx, stripBgPaint)
 
         val palette = settings.rgbTheme.palette
         if (isEInk) {
-            // Crisp ink bottom border separating utility strip from paper keybed
+            // Crisp 1.5dp ink-black top & bottom borders on matte warm paper bar (zero glow)
             topBarPaint.shader = null
             topBarPaint.color = EINK_INK
-            canvas.drawRect(0f, candidateStripHeightPx - 1.5f * density, w, candidateStripHeightPx, topBarPaint)
+            val lineH = 1.5f * density
+            canvas.drawRect(0f, 0f, w, lineH, topBarPaint)
+            canvas.drawRect(0f, candidateStripHeightPx - lineH, w, candidateStripHeightPx, topBarPaint)
         } else {
-            val barH = 2f * density
+            // Subtle top hairline border with soft RGB crest
+            topBarPaint.shader = null
+            topBarPaint.color = 0xFF1F2536.toInt()
+            canvas.drawRect(0f, 0f, w, 1.2f * density, topBarPaint)
+            val barH = 1.6f * density
             topBarPaint.shader = if (settings.rgbTheme.isStatic) {
                 LinearGradient(0f, 0f, w, 0f, palette, null, Shader.TileMode.CLAMP)
             } else {
                 val shift = ambientPhase * w
                 LinearGradient(
                     shift, 0f, shift + w, 0f,
-                    intArrayOf(palette[0], palette[1], palette[2 % palette.size], palette[0]),
+                    intArrayOf(
+                        ColorUtils.setAlphaComponent(palette[0], 170),
+                        ColorUtils.setAlphaComponent(palette[1], 170),
+                        ColorUtils.setAlphaComponent(palette[2 % palette.size], 170),
+                        ColorUtils.setAlphaComponent(palette[0], 170),
+                    ),
                     null,
                     Shader.TileMode.REPEAT,
                 )
             }
             canvas.drawRect(0f, 0f, w, barH, topBarPaint)
+            topBarPaint.shader = null
+            topBarPaint.color = 0xFF171C28.toInt()
+            canvas.drawRect(0f, candidateStripHeightPx - 1f * density, w, candidateStripHeightPx, topBarPaint)
         }
 
         val accent = if (isEInk) EINK_AMBER else palette[0]
@@ -899,10 +928,10 @@ class AstraKeyboardView @JvmOverloads constructor(
 
         val nowMs = SystemClock.uptimeMillis()
         val liveWpm = wpmTracker.currentWpm(nowMs)
-        val showSuggestions = candidates.isNotEmpty() && !forceShowToolbar
+        val showSuggestions = candidatePills.isNotEmpty() && !forceShowToolbar
         if (showSuggestions) {
-            // Left button toggles back to Utility Toolbar
-            val toolsRect = RectF(outerPadX + 2f * density, top, outerPadX + 35f * density, bottom)
+            // Left button toggles to Utility Toolbar
+            val toolsRect = RectF(outerPadX + 2f * density, top, outerPadX + 34f * density, bottom)
             drawToolbarIconButton(canvas, toolsRect, accent, highlighted = false) { r ->
                 drawGridIcon(canvas, r, iconTint)
             }
@@ -911,59 +940,117 @@ class AstraKeyboardView @JvmOverloads constructor(
                 invalidate()
             })
 
-            // Right quick icons: E-Ink Toggle + Emoji + Settings
-            val settingsRect = RectF(w - outerPadX - btnSize, top, w - outerPadX, bottom)
-            val emojiRect = RectF(settingsRect.left - btnSize - 4f * density, top, settingsRect.left - 4f * density, bottom)
-            val eInkRect = RectF(emojiRect.left - btnSize - 4f * density, top, emojiRect.left - 4f * density, bottom)
+            // Right-pinned quick toggle button to switch between RGB Mode and E-Ink Mode on the fly
+            val eInkRect = RectF(w - outerPadX - btnSize, top, w - outerPadX, bottom)
             drawToolbarIconButton(canvas, eInkRect, accent, isEInk) { r ->
                 drawEInkToggleIcon(canvas, r, if (isEInk) EINK_KEYCAP else iconTint, isEInk)
             }
-            drawToolbarIconButton(canvas, emojiRect, accent, false) { r -> drawEmojiIcon(canvas, r, iconTint) }
-            drawToolbarIconButton(canvas, settingsRect, accent, false) { r -> drawGearIcon(canvas, r, iconTint) }
             stripActions.add(StripAction("eink_toggle", eInkRect) { toggleDisplayMode() })
-            stripActions.add(StripAction("emoji", emojiRect) { listener?.onOpenUtilityPanel(UtilityPanelMode.EMOJI) })
-            stripActions.add(StripAction("settings", settingsRect) { listener?.onOpenSettings() })
 
             var maxRight = eInkRect.left - 6f * density
             if (liveWpm > 0) {
-                val wpmW = 46f * density
+                val wpmW = 44f * density
                 val wpmRect = RectF(eInkRect.left - 4f * density - wpmW, top, eInkRect.left - 4f * density, bottom)
                 drawWpmBadge(canvas, wpmRect, liveWpm, accent)
                 maxRight = wpmRect.left - 6f * density
             }
 
-            // Candidate / suggestion chips in middle
-            var x = toolsRect.right + 8f * density
-            candidates.forEachIndexed { idx, word ->
-                val chipW = (chipTextPaint.measureText(word) + 22f * density).coerceAtLeast(48f * density)
-                if (x + chipW <= maxRight) {
-                    val rect = RectF(x, top, x + chipW, bottom)
-                    if (isEInk) {
-                        chipBgPaint.color = if (idx == 0) EINK_INK else EINK_KEYCAP
-                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
-                        chipBorderPaint.strokeWidth = 1.4f * density
-                        chipBorderPaint.color = EINK_INK
-                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
-                        chipTextPaint.color = if (idx == 0) EINK_KEYCAP else EINK_INK
-                    } else {
-                        chipBgPaint.color = if (idx == 0) ColorUtils.setAlphaComponent(accent, 42) else 0xFF131722.toInt()
-                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
-                        chipBorderPaint.strokeWidth = 1.1f * density
-                        chipBorderPaint.color = if (idx == 0) ColorUtils.setAlphaComponent(accent, 210) else 0xFF23293D.toInt()
-                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
-                        chipTextPaint.color = if (idx == 0) Color.WHITE else 0xFFD5DDF5.toInt()
-                    }
-                    chipTextPaint.isFakeBoldText = idx == 0
-                    val ty = rect.centerY() - (chipTextPaint.descent() + chipTextPaint.ascent()) * 0.5f
-                    canvas.drawText(word, rect.centerX(), ty, chipTextPaint)
-                    candidateChips.add(CandidateChipBounds(word, rect, idx == 0))
-                    x += chipW + 6f * density
-                }
+            stripViewportLeft = toolsRect.right + 6f * density
+            stripViewportRight = max(stripViewportLeft + 24f * density, maxRight)
+            val viewportWidth = stripViewportRight - stripViewportLeft
+
+            // Measure horizontal scrollable pills
+            val chipGap = 6f * density
+            val pillWidths = FloatArray(candidatePills.size)
+            var totalContentWidth = 0f
+            candidatePills.forEachIndexed { idx, pill ->
+                chipTextPaint.isFakeBoldText = pill.isPrimary
+                chipTextPaint.typeface = if (pill.isRawBuffer) monoTypeface else keyTypeface
+                chipTextPaint.textSize = if (pill.isRawBuffer) 12.2f * density else 13.5f * density
+                val measured = chipTextPaint.measureText(pill.text)
+                val chipW = (measured + 20f * density).coerceAtLeast(42f * density)
+                pillWidths[idx] = chipW
+                totalContentWidth += chipW + if (idx < candidatePills.lastIndex) chipGap else 0f
             }
+
+            maxCandidateScrollX = max(0f, totalContentWidth - viewportWidth)
+            candidateScrollX = candidateScrollX.coerceIn(0f, maxCandidateScrollX)
+
+            canvas.save()
+            canvas.clipRect(stripViewportLeft, 0f, stripViewportRight, candidateStripHeightPx)
+
+            var cursorX = stripViewportLeft - candidateScrollX
+            candidatePills.forEachIndexed { idx, pill ->
+                val chipW = pillWidths[idx]
+                val rect = RectF(cursorX, top, cursorX + chipW, bottom)
+                if (rect.right >= stripViewportLeft && rect.left <= stripViewportRight) {
+                    if (isEInk) {
+                        chipBgPaint.color = when {
+                            pill.isPrimary -> EINK_INK
+                            pill.isRawBuffer -> EINK_MODIFIER_CAP
+                            else -> EINK_KEYCAP
+                        }
+                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
+                        chipBorderPaint.strokeWidth = 1.5f * density
+                        chipBorderPaint.color = if (pill.isRawBuffer) EINK_HINT_INK else EINK_INK
+                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
+                        chipTextPaint.color = when {
+                            pill.isPrimary -> EINK_KEYCAP
+                            pill.isRawBuffer -> EINK_HINT_INK
+                            else -> EINK_INK
+                        }
+                    } else {
+                        if (pill.isPrimary) {
+                            inlinePopupGlowPaint.color = ColorUtils.setAlphaComponent(SOLAR_ORANGE_COLOR, 72)
+                            inlinePopupGlowPaint.strokeWidth = 3.2f * density
+                            canvas.drawRoundRect(rect, 8f * density, 8f * density, inlinePopupGlowPaint)
+                        }
+                        chipBgPaint.color = when {
+                            pill.isPrimary -> 0xFF1C1614.toInt()
+                            pill.isRawBuffer -> 0xFF10131B.toInt()
+                            else -> 0xFF151922.toInt()
+                        }
+                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBgPaint)
+                        chipBorderPaint.strokeWidth = if (pill.isPrimary) 1.3f * density else 1.0f * density
+                        chipBorderPaint.color = when {
+                            pill.isPrimary -> SOLAR_ORANGE_COLOR
+                            pill.isRawBuffer -> 0xFF283044.toInt()
+                            else -> 0xFF23293B.toInt()
+                        }
+                        canvas.drawRoundRect(rect, 8f * density, 8f * density, chipBorderPaint)
+                        chipTextPaint.color = when {
+                            pill.isPrimary -> 0xFFF8FAFC.toInt()
+                            pill.isRawBuffer -> 0xFF9CA3B8.toInt()
+                            else -> 0xFFF8FAFC.toInt()
+                        }
+                    }
+
+                    chipTextPaint.isFakeBoldText = pill.isPrimary
+                    chipTextPaint.typeface = if (pill.isRawBuffer) monoTypeface else keyTypeface
+                    chipTextPaint.textSize = if (pill.isRawBuffer) 12.2f * density else 13.5f * density
+                    val ty = rect.centerY() - (chipTextPaint.descent() + chipTextPaint.ascent()) * 0.5f
+                    canvas.drawText(pill.text, rect.centerX(), ty, chipTextPaint)
+
+                    val hitRect = RectF(
+                        max(rect.left, stripViewportLeft),
+                        rect.top,
+                        min(rect.right, stripViewportRight),
+                        rect.bottom,
+                    )
+                    candidateChips.add(CandidateChipBounds(pill = pill, rect = hitRect))
+                }
+                cursorX += chipW + chipGap
+            }
+            canvas.restore()
+            chipTextPaint.typeface = keyTypeface
+            chipTextPaint.textSize = 13.5f * density
             return
         }
 
         // Utility Toolbar Mode: Layout pill + subtle live WPM badge + 7 quick-access utility icons
+        maxCandidateScrollX = 0f
+        stripViewportLeft = 0f
+        stripViewportRight = 0f
         val pillW = 50f * density
         val pillRect = RectF(outerPadX + 2f * density, top, outerPadX + 2f * density + pillW, bottom)
         chipBgPaint.color = if (isEInk) EINK_KEYCAP else 0xFF141824.toInt()
@@ -975,7 +1062,7 @@ class AstraKeyboardView @JvmOverloads constructor(
         val pillY = pillRect.centerY() - (stripStatusPaint.descent() + stripStatusPaint.ascent()) * 0.5f
         canvas.drawText(languageMode.shortBadge, pillRect.centerX(), pillY, stripStatusPaint)
         stripActions.add(StripAction("lang_pill", pillRect) {
-            if (candidates.isNotEmpty()) {
+            if (candidatePills.isNotEmpty()) {
                 forceShowToolbar = false
                 invalidate()
             } else {
@@ -1814,10 +1901,26 @@ class AstraKeyboardView @JvmOverloads constructor(
                 for (i in 0 until event.pointerCount) {
                     val pId = event.getPointerId(i)
                     val ptr = activePointers.get(pId) ?: continue
-                    if (ptr.startedInStrip) continue
-
                     val x = event.getX(i)
                     val y = event.getY(i)
+
+                    if (ptr.startedInStrip) {
+                        if (!ptr.didStripScroll &&
+                            !forceShowToolbar &&
+                            maxCandidateScrollX > 0f &&
+                            ptr.downX in stripViewportLeft..stripViewportRight &&
+                            abs(x - ptr.downX) >= touchSlop * 0.55f
+                        ) {
+                            ptr.didStripScroll = true
+                        }
+                        if (ptr.didStripScroll) {
+                            val dx = x - ptr.stripLastX
+                            candidateScrollX = (candidateScrollX - dx).coerceIn(0f, maxCandidateScrollX)
+                            ptr.stripLastX = x
+                            changed = true
+                        }
+                        continue
+                    }
 
                     // Long-press alternatives selection drag (slide horizontally to highlight)
                     if (ptr.isSelectingAltChars && pId == activeAltPointerId) {
@@ -1893,7 +1996,9 @@ class AstraKeyboardView @JvmOverloads constructor(
                 val ptr = activePointers.get(pointerId)
                 if (ptr != null) {
                     if (ptr.startedInStrip) {
-                        handleStripOrGutterTap(event.getX(pointerIndex), event.getY(pointerIndex))
+                        if (!ptr.didStripScroll) {
+                            handleStripOrGutterTap(event.getX(pointerIndex), event.getY(pointerIndex))
+                        }
                     } else if (ptr.isSelectingAltChars) {
                         commitSelectedAltChar()
                     } else if (!ptr.didSwipeSwitch) {
@@ -1955,7 +2060,11 @@ class AstraKeyboardView @JvmOverloads constructor(
         for (chip in candidateChips) {
             if (chip.rect.contains(x, y)) {
                 spawnRipple(chip.rect.centerX(), candidateStripHeightPx + 10f * density, intensity = 0.8f)
-                listener?.onCandidateSelected(chip.text)
+                listener?.onKeyFeedback(
+                    KeySpec(id = "cand_${chip.pill.text}", primaryLabel = chip.pill.text, type = KeyType.CHARACTER),
+                    isRepeat = false,
+                )
+                listener?.onCandidateSelected(chip.pill.commitText)
                 return
             }
         }
@@ -2387,6 +2496,7 @@ class AstraKeyboardView @JvmOverloads constructor(
         private const val RIPPLE_FADE_MS = 420L
         private const val EINK_FLASH_DURATION_MS = 110L
         private const val NEON_CYAN_COLOR = 0xFF00F5D4.toInt()
+        private const val SOLAR_ORANGE_COLOR = 0xFFFF6B00.toInt()
 
         private const val EINK_CHASSIS = 0xFFDFDBD2.toInt()
         private const val EINK_STRIP_BG = 0xFFE8E4DC.toInt()

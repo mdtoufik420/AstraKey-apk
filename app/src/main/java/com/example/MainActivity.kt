@@ -69,6 +69,7 @@ import com.example.audio.MechanicalSoundEngine
 import com.example.haptic.MechanicalHapticEngine
 import com.example.ime.AstraKeyboardView
 import com.example.ime.AstraUtilityPanelView
+import com.example.ime.CandidatePill
 import com.example.ime.ClipboardAndEmojiController
 import com.example.ime.CursorAction
 import com.example.ime.EmojiPanelView
@@ -337,7 +338,7 @@ private fun AstraKeyStudioScreen(
 
                 InteractiveKeyboardChassisSection(
                     settings = uiState.settings,
-                    suggestions = uiState.suggestions,
+                    candidatePills = uiState.candidatePills,
                     activeUtilityPanel = uiState.activeUtilityPanel,
                     utilityController = utilityController,
                     soundEngine = soundEngine,
@@ -407,7 +408,7 @@ private fun AstraKeyStudioScreen(
 @Composable
 private fun InteractiveKeyboardChassisSection(
     settings: KeyboardSettings,
-    suggestions: List<String>,
+    candidatePills: List<CandidatePill>,
     activeUtilityPanel: UtilityPanelMode,
     utilityController: ClipboardAndEmojiController,
     soundEngine: MechanicalSoundEngine,
@@ -515,7 +516,7 @@ private fun InteractiveKeyboardChassisSection(
                     }
 
                     kbView.applySettings(settings)
-                    kbView.setCandidates(suggestions)
+                    kbView.setCandidatePills(candidatePills)
                     kbView.listener = object : AstraKeyboardView.Listener {
                         override fun onCharacterKey(key: KeySpec, outputText: String, mode: KeyboardLanguageMode) {
                             onCharacter(outputText, mode)

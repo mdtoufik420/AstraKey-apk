@@ -428,11 +428,57 @@ object EnglishWordSuggester {
         "want", "watch", "water", "wednesday", "week", "weekend", "welcome", "well", "what", "what's",
         "when", "where", "which", "while", "will", "with", "without", "wonderful", "word", "work", "working",
         "world", "would", "write", "writing", "wrong", "year", "years", "yesterday", "you're", "your",
+        "am", "are", "can", "for", "good", "great", "have", "hello", "how", "i'm", "let", "need", "now",
+        "ok", "okay", "please", "see", "soon", "sure", "thank", "thanks", "the", "there", "was", "will", "yes", "you",
+    ).distinct().sorted()
+
+    val starterWords: List<String> = listOf(
+        "I",
+        "Hello",
+        "Thanks",
+        "How",
+        "Yes",
+        "Okay",
+        "Please",
+        "Sure",
     )
 
-    fun suggest(prefix: String, maxResults: Int = 3): List<String> {
+    private val nextWordMap: Map<String, List<String>> = mapOf(
+        "i" to listOf("am", "will", "have", "think", "need", "was", "can"),
+        "i'm" to listOf("good", "fine", "sorry", "on", "ready", "here"),
+        "hello" to listOf("there", "everyone", "friend", "how", "thanks"),
+        "hi" to listOf("there", "everyone", "how", "friend"),
+        "thanks" to listOf("so", "a lot", "for", "again", "everyone"),
+        "thank" to listOf("you", "you!", "god", "so"),
+        "how" to listOf("are", "is", "was", "do", "about", "many"),
+        "are" to listOf("you", "we", "they", "there"),
+        "you" to listOf("are", "can", "have", "know", "want", "soon"),
+        "yes" to listOf("I", "please", "sure", "definitely", "thanks"),
+        "no" to listOf("problem", "worries", "thanks", "way"),
+        "okay" to listOf("sounds", "great", "sure", "let's", "got"),
+        "ok" to listOf("sounds", "great", "sure", "thanks"),
+        "please" to listOf("let", "send", "check", "help", "wait"),
+        "sure" to listOf("I", "no", "thing", "let's", "sounds"),
+        "good" to listOf("morning", "night", "idea", "luck", "job"),
+        "happy" to listOf("birthday", "to", "new", "weekend"),
+        "see" to listOf("you", "soon", "tomorrow", "later"),
+        "can" to listOf("you", "we", "I", "do"),
+        "what" to listOf("are", "is", "do", "about", "time"),
+        "let's" to listOf("go", "meet", "start", "talk", "check"),
+    )
+
+    fun predictNext(lastCommittedWord: String): List<String> {
+        val clean = lastCommittedWord.trim()
+            .trimEnd('.', ',', '?', '!', ':', ';')
+            .lowercase()
+        if (clean.isEmpty()) return starterWords
+        nextWordMap[clean]?.let { return it }
+        return starterWords.filter { !it.equals(clean, ignoreCase = true) }
+    }
+
+    fun suggest(prefix: String, maxResults: Int = 4): List<String> {
         val clean = prefix.trim()
-        if (clean.length < 2) return emptyList()
+        if (clean.isEmpty()) return emptyList()
         val lower = clean.lowercase()
         val capitalizeFirst = clean[0].isUpperCase()
         val matches = ArrayList<String>(maxResults)
@@ -449,4 +495,56 @@ object EnglishWordSuggester {
         }
         return matches
     }
+
+    fun suggestPills(prefix: String, maxSuggestions: Int = 4): List<CandidatePill> {
+        val clean = prefix.trim()
+        if (clean.isEmpty()) return emptyList()
+        val completions = suggest(clean, maxResults = maxSuggestions)
+        val pills = ArrayList<CandidatePill>(1 + completions.size)
+        pills.add(CandidatePill(text = clean, isPrimary = true, isRawBuffer = false, commitText = clean))
+        completions.forEach { word ->
+            pills.add(CandidatePill(text = word, isPrimary = false, isRawBuffer = false, commitText = word))
+        }
+        return pills
+    }
 }
+
+object CandidatePredictor {
+
+    fun preTypingPills(
+        mode: KeyboardLanguageMode,
+        lastCommittedWord: String,
+    ): List<CandidatePill> {
+        val words = when (mode) {
+            KeyboardLanguageMode.ENGLISH_QWERTY -> EnglishWordSuggester.predictNext(lastCommittedWord)
+            KeyboardLanguageMode.BANGLA_AVRO, KeyboardLanguageMode.BANGLA_PROBHAT ->
+                BanglaLexicon.predictNext(lastCommittedWord)
+        }
+        return words.mapIndexed { idx, word ->
+            CandidatePill(
+                text = word,
+                isPrimary = idx == 0,
+                isRawBuffer = false,
+                commitText = word,
+            )
+        }
+    }
+
+    fun probhatTypingPills(
+        banglaPrefix: String,
+        lastCommittedWord: String,
+    ): List<CandidatePill> {
+        val clean = banglaPrefix.trim()
+        if (clean.isEmpty()) return preTypingPills(KeyboardLanguageMode.BANGLA_PROBHAT, lastCommittedWord)
+        val suggestions = BanglaLexicon.suggestProbhatCompletions(clean, maxResults = 4)
+        return suggestions.mapIndexed { idx, word ->
+            CandidatePill(
+                text = word,
+                isPrimary = idx == 0,
+                isRawBuffer = false,
+                commitText = word,
+            )
+        }
+    }
+}
+
