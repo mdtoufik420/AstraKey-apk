@@ -245,6 +245,52 @@ class ExampleUnitTest {
         assertFalse(parsed?.releaseNotes?.contains("`") == true)
         assertTrue(parsed?.releaseNotes?.contains("E-Ink Paper Day Mode: Zero-glare mode") == true)
         assertTrue(parsed?.releaseNotes?.contains("- MechanicalSoundEngine audio fix") == true)
+
+        assertEquals(
+            "https://github.com/mdtoufik420/AstraKey-apk/releases/latest",
+            GitHubReleaseUpdater.LATEST_RELEASE_PAGE_URL,
+        )
+
+        val sampleHtml = """
+            <!doctype html>
+            <html>
+              <head>
+                <meta property="og:title" content="Release AstraKey v1.0.8 · mdtoufik420/AstraKey-apk" />
+                <meta property="og:description" content="AstraKey **v1.0.8** &amp; `Avro` Update&#10;- Better Bangla &quot;ch&quot; -&gt; ছ" />
+              </head>
+              <body></body>
+            </html>
+        """.trimIndent()
+        val webParsed = GitHubReleaseUpdater.parseReleasePageHtml(
+            redirectedUrl = "https://github.com/mdtoufik420/AstraKey-apk/releases/tag/v1.0.8",
+            htmlBody = sampleHtml,
+        )
+        assertNotNull(webParsed)
+        assertEquals("v1.0.8", webParsed?.tagName)
+        assertEquals("1.0.8", webParsed?.cleanVersion)
+        assertEquals("AstraKey-v1.0.8.apk", webParsed?.apkFileName)
+        assertEquals(
+            "https://github.com/mdtoufik420/AstraKey-apk/releases/download/v1.0.8/AstraKey-v1.0.8.apk",
+            webParsed?.apkDownloadUrl,
+        )
+        assertEquals(
+            "https://github.com/mdtoufik420/AstraKey-apk/releases/tag/v1.0.8",
+            webParsed?.htmlUrl,
+        )
+        assertEquals(
+            "AstraKey v1.0.8 & Avro Update\n- Better Bangla \"ch\" -> ছ",
+            webParsed?.releaseNotes,
+        )
+
+        val emptyMetaParsed = GitHubReleaseUpdater.parseReleasePageHtml(
+            redirectedUrl = "https://github.com/mdtoufik420/AstraKey-apk/releases/tag/v1.0.9?utm_source=gh",
+            htmlBody = "<html><head><meta property=\"og:description\" content=\"   \"></head></html>",
+        )
+        assertEquals("v1.0.9", emptyMetaParsed?.tagName)
+        assertEquals(
+            "AstraKey v1.0.9 সর্বশেষ বিল্ড এখন ডাউনলোডের জন্য প্রস্তুত।",
+            emptyMetaParsed?.releaseNotes,
+        )
     }
 
     @Test

@@ -33,19 +33,23 @@ object GitHubReleaseUpdater {
 
     const val REPO_OWNER = "mdtoufik420"
     const val REPO_NAME = "AstraKey-apk"
-    const val LATEST_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
-    const val RELEASES_FALLBACK_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/latest"
+    const val LATEST_RELEASE_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/latest"
+    const val RELEASES_FALLBACK_URL = LATEST_RELEASE_PAGE_URL
+    const val BROWSER_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
 
     suspend fun checkForLatestRelease(installedVersion: String): UpdateCheckResult =
         withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
-                connection = (URL(LATEST_API_URL).openConnection() as HttpURLConnection).apply {
+                connection = (URL(LATEST_RELEASE_PAGE_URL).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 10_000
-                    readTimeout = 10_000
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "AstraKey-Android/$installedVersion")
+                    instanceFollowRedirects = true
+                    connectTimeout = 12_000
+                    readTimeout = 12_000
+                    setRequestProperty("User-Agent", BROWSER_USER_AGENT)
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    setRequestProperty("Accept-Language", "en-US,en;q=0.9")
                 }
 
                 val code = connection.responseCode
@@ -53,9 +57,13 @@ object GitHubReleaseUpdater {
                     return@withContext UpdateCheckResult.Error("GitHub returned HTTP $code")
                 }
 
-                val body = connection.inputStream.bufferedReader().use { it.readText() }
-                val release = parseReleaseJson(body)
-                    ?: return@withContext UpdateCheckResult.Error("Invalid release metadata")
+                val finalUrl = connection.url.toString()
+                val htmlBody = runCatching {
+                    connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                }.getOrNull()
+
+                val release = parseReleasePageHtml(finalUrl, htmlBody)
+                    ?: return@withContext UpdateCheckResult.Error("No published release tag found")
 
                 if (isRemoteVersionNewer(release.tagName, installedVersion)) {
                     UpdateCheckResult.UpdateAvailable(release)
@@ -68,6 +76,98 @@ object GitHubReleaseUpdater {
                 connection?.disconnect()
             }
         }
+
+    fun parseReleasePageHtml(redirectedUrl: String, htmlBody: String?): ReleaseInfo? {
+        if (!redirectedUrl.contains("/tag/")) return null
+        val tagName = redirectedUrl
+            .substringAfterLast("/tag/")
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim()
+            .trimEnd('/')
+        if (tagName.isEmpty()) return null
+
+        val cleanVersion = normalizeVersionString(tagName)
+        val releasePageUrl = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/tag/$tagName"
+        val apkFileName = sanitizeFileName("AstraKey-$tagName.apk")
+        val apkDownloadUrl =
+            "https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/$tagName/AstraKey-$tagName.apk"
+
+        val parsedDescription = extractOgDescription(htmlBody)
+        val releaseNotes = if (!parsedDescription.isNullOrBlank()) {
+            formatReleaseNotes(parsedDescription)
+        } else {
+            defaultBanglaReleaseNotes(tagName)
+        }
+
+        return ReleaseInfo(
+            tagName = tagName,
+            cleanVersion = cleanVersion,
+            releaseNotes = releaseNotes,
+            apkDownloadUrl = apkDownloadUrl,
+            apkFileName = apkFileName,
+            htmlUrl = releasePageUrl,
+        )
+    }
+
+    fun defaultBanglaReleaseNotes(tagName: String): String {
+        return "AstraKey $tagName সর্বশেষ বিল্ড এখন ডাউনলোডের জন্য প্রস্তুত।"
+    }
+
+    fun extractOgDescription(htmlBody: String?): String? {
+        if (htmlBody.isNullOrBlank()) return null
+        val metaRegex = Regex("<meta\\b[^>]*>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val propertyRegex = Regex(
+            """\bproperty\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+        )
+        val contentRegex = Regex(
+            """\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+        )
+
+        for (match in metaRegex.findAll(htmlBody)) {
+            val tag = match.value
+            val propMatch = propertyRegex.find(tag) ?: continue
+            val propValue = (propMatch.groupValues[1].ifEmpty { propMatch.groupValues[2] }).trim()
+            if (!propValue.equals("og:description", ignoreCase = true)) continue
+
+            val contentMatch = contentRegex.find(tag) ?: continue
+            val rawContent = contentMatch.groupValues[1].ifEmpty { contentMatch.groupValues[2] }
+            val unescaped = unescapeHtmlEntities(rawContent).trim()
+            if (unescaped.isNotEmpty()) {
+                return unescaped
+            }
+        }
+        return null
+    }
+
+    fun unescapeHtmlEntities(input: String): String {
+        if (!input.contains('&')) return input
+        val entityRegex = Regex("&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);")
+        return entityRegex.replace(input) { match ->
+            val token = match.groupValues[1]
+            when {
+                token.startsWith("#x", ignoreCase = true) -> {
+                    val codePoint = token.substring(2).toIntOrNull(16)
+                    if (codePoint != null) String(Character.toChars(codePoint)) else match.value
+                }
+                token.startsWith("#") -> {
+                    val codePoint = token.substring(1).toIntOrNull(10)
+                    if (codePoint != null) String(Character.toChars(codePoint)) else match.value
+                }
+                else -> when (token) {
+                    "amp" -> "&"
+                    "lt" -> "<"
+                    "gt" -> ">"
+                    "quot" -> "\""
+                    "apos" -> "'"
+                    "nbsp" -> " "
+                    else -> match.value
+                }
+            }
+        }
+    }
 
     @Suppress("UNCHECKED_CAST")
     fun parseReleaseJson(rawJson: String): ReleaseInfo? {
@@ -357,7 +457,7 @@ object GitHubReleaseUpdater {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 30_000
-                setRequestProperty("User-Agent", "AstraKey-Android-Updater")
+                setRequestProperty("User-Agent", BROWSER_USER_AGENT)
                 setRequestProperty("Accept", "application/octet-stream")
             }
             val code = conn.responseCode
@@ -408,6 +508,21 @@ object GitHubReleaseUpdater {
         } catch (_: Throwable) {
             false
         }
+    }
+
+    fun getInstalledVersionName(context: Context): String {
+        val pkgName = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.PackageInfoFlags.of(0),
+                ).versionName
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName
+            }
+        }.getOrNull()
+        return pkgName?.takeIf { it.isNotBlank() } ?: com.example.BuildConfig.VERSION_NAME
     }
 
     fun openReleaseInBrowser(context: Context, htmlUrl: String?) {

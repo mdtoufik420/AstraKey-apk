@@ -545,7 +545,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
-            val result = GitHubReleaseUpdater.checkForLatestRelease(BuildConfig.VERSION_NAME)
+            val installedVersion = GitHubReleaseUpdater.getInstalledVersionName(appContext)
+            val result = GitHubReleaseUpdater.checkForLatestRelease(installedVersion)
             _uiState.update { current ->
                 when (result) {
                     is UpdateCheckResult.UpdateAvailable -> {
@@ -565,7 +566,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 isChecking = false,
                                 availableRelease = null,
                                 showUpdateDialog = false,
-                                statusText = "Latest release installed (v${BuildConfig.VERSION_NAME})",
+                                statusText = "Latest release installed (v$installedVersion)",
                                 errorMessage = null,
                             )
                         )
@@ -574,7 +575,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         current.copy(
                             updateState = current.updateState.copy(
                                 isChecking = false,
-                                statusText = if (isManual) result.message else "v${BuildConfig.VERSION_NAME} installed",
+                                statusText = if (isManual) result.message else "v$installedVersion installed",
                                 errorMessage = if (isManual) result.message else null,
                             )
                         )

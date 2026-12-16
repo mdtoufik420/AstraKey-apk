@@ -123,7 +123,10 @@ fun ReleaseUpdateDialog(
                         }
                     }
 
-                    val currentVersion = GitHubReleaseUpdater.normalizeVersionString(BuildConfig.VERSION_NAME)
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val currentVersion = GitHubReleaseUpdater.normalizeVersionString(
+                        GitHubReleaseUpdater.getInstalledVersionName(context)
+                    )
                     val latestVersion = GitHubReleaseUpdater.normalizeVersionString(
                         release.cleanVersion.ifBlank { release.tagName }
                     )
